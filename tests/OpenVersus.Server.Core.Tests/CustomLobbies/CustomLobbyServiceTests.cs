@@ -349,6 +349,56 @@ public sealed class CustomLobbyServiceTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData("Solos", true)]
+    [InlineData("Duos", false)]
+    [InlineData("FFA", false)]
+    // Squad Fight is 1v1 only for now: any other lobby leaves it out of its world buffs; the other buffs stay.
+    public async Task SquadFightIsLeftOutOfALobbyThatIsNotOneVersusOne(string style, bool kept)
+    {
+        if (_redis is null)
+        {
+            return;
+        }
+
+        await SeedAsync(style, (0, Leader, Player(Leader, "2026-10-01T10:00:00.000Z")));
+        await Service().AnswerAsync("set_world_buffs_for_custom_game", Asking(Leader, new JsonObject
+        {
+            ["MatchID"] = Lobby,
+            ["WorldBuffSlugs"] = new JsonArray(SquadFight.Mutator, "ovs_beta_speed"),
+        }));
+
+        var buffs = (await StoredAsync())["WorldBuffs"]!.AsArray().Select(b => b!.GetValue<string>()).ToList();
+        Assert.Contains("ovs_beta_speed", buffs);
+        Assert.Equal(kept, buffs.Contains(SquadFight.Mutator));
+    }
+
+    [Theory]
+    // Squad Fight locks the lives to its 3 fighters each, whatever the lobby set (it seeds 4). Without the mutator the
+    // lobby's setting stands.
+    [InlineData(true, 3)]
+    [InlineData(false, 4)]
+    public async Task SquadFightLocksTheLivesToItsThreeFighters(bool squad, int ringouts)
+    {
+        if (_redis is null)
+        {
+            return;
+        }
+
+        var launcher = new Launcher();
+        await SeedAsync("Solos", (0, Leader, Player(Leader, "2026-10-01T10:00:00.000Z")), (1, Guest, Player(Guest, "2026-10-01T10:00:01.000Z")));
+        if (squad)
+        {
+            var lobby = await StoredAsync();
+            lobby["WorldBuffs"] = new JsonArray(SquadFight.Mutator);
+            await Db.StringSetAsync($"custom_lobby_ssc:{Lobby}", Js.Stringify(lobby), TimeSpan.FromMinutes(5));
+        }
+
+        await Service(launcher).AnswerAsync("start_custom_match", Asking(Leader, new JsonObject { ["LobbyId"] = Lobby }));
+
+        Assert.Equal(ringouts, launcher.Launched!.NotificationFields!["customNumRingouts"]!.GetValue<int>());
+    }
+
+    [Theory]
     // Spectators in the lobby's order: 8888, 8889 (Numbered, as the TS server); with All8888 both 8888, the index every game
     // sends as a spectator.
     [InlineData(SpectatorIndexes.Numbered, 8888, 8889)]

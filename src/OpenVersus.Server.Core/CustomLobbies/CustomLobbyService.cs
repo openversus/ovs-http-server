@@ -599,6 +599,14 @@ internal sealed class CustomLobbyService(IServiceProvider services, IMatchLaunch
                     continue;
                 }
 
+                // Squad Fight is 1v1 only for now (Tuggernuts, 2026-10-31: "squad fight should not exist for 2v2 yet"): any
+                // other lobby drops it the same way.
+                if (!GameModes.IsSolo(slug) && buff is JsonValue squadValue && squadValue.TryGetValue(out string? squadName) && squadName == SquadFight.Mutator)
+                {
+                    log.LogInformation("Lobby {Lobby}: {Buff} left out of a lobby that isn't 1v1", lobbyId, squadName);
+                    continue;
+                }
+
                 if (seen.Add(buff?.ToJsonString() ?? "null"))
                 {
                     merged.Add(buff?.DeepClone());
@@ -831,6 +839,8 @@ internal sealed class CustomLobbyService(IServiceProvider services, IMatchLaunch
         // 8888 with CustomLobbies:SpectatorIndexes All8888).
         var entries = new List<MatchPlayer>();
         var spectatorEntries = new List<MatchPlayer>();
+        // Squad Fight (round 7): each bot's fighter (slug) and skin (asset path, when the lobby has one), for its squad.
+        var botFighters = new Dictionary<string, (string Character, string? Skin)>();
         int humansSeen = 0;
         foreach (var team in teams)
         {
@@ -871,6 +881,7 @@ internal sealed class CustomLobbyService(IServiceProvider services, IMatchLaunch
 
                     // The websocket builds a bot's match config from this (bots have no session or record).
                     var bot = player as JsonObject;
+                    botFighters[id] = (Str(bot?["Fighter"] as JsonObject, "Slug") ?? "character_jason", Str(bot?["Skin"] as JsonObject, "AssetPath"));
                     int difficulty = BotDefaults.Difficulty.TryGetValue(Str(bot, "BotSettingSlug") ?? "", out int d) ? d : BotDefaults.Difficulty["Medium"];
                     await redis.HashSetAsync($"bot_config:{id}",
                     [
@@ -897,6 +908,13 @@ internal sealed class CustomLobbyService(IServiceProvider services, IMatchLaunch
         string mode = style == "Solos" ? "1v1" : style == "FFA" ? "FFA" : "2v2";
         var fields = new JsonObject { ["isCustomGame"] = true };
         CopyIfPresent(config, "NumRingoutsForWin", fields, "customNumRingouts");
+        // Squad Fight: 3 lives each, one per fighter, whatever the lobby set (Tuggernuts: "squad size should be locked to 3.
+        // even if they set it up higher"). It is 1v1 only (set_world_buffs_for_custom_game drops it elsewhere).
+        if (SquadFight.ModeOf(lobby) is { Active: true, Size: SquadFight.Size })
+        {
+            fields["customNumRingouts"] = SquadFight.Size;
+        }
+
         CopyIfPresent(config, "MatchDuration", fields, "customMatchTime");
         CopyIfPresent(config, "AllowHazards", fields, "customHazards");
         fields["customShields"] = Truthy(config["EnableShields"]);
@@ -916,6 +934,18 @@ internal sealed class CustomLobbyService(IServiceProvider services, IMatchLaunch
         foreach (var player in all)
         {
             await redis.StringSetAsync(PlayerKey(player.PlayerId), lobbyId, s_matchTtl);
+        }
+
+        // Squad Fight / Tag Team: who plays the match (humans by player index), so both clients get the same frozen squads.
+        if (SquadFight.ModeOf(lobby) is { Active: true } squadMode)
+        {
+            // Round 7: a Squad Fight match's bots too (Tuggernuts: "can you not just assign the bot 2 extra random fighters?"):
+            // each gets a squad, its own fighter first; Tag Team stays humans only.
+            bool withBots = squadMode.Size == SquadFight.Size;
+            await SquadFight.RecordMatchAsync(redis, lobbyId, launched.MatchId, squadMode.Size,
+                entries.Where(p => !p.IsBot || withBots).Select(p => p.IsBot && botFighters.TryGetValue(p.PlayerId, out var f)
+                    ? new SquadFight.Seat(p.PlayerId, p.PlayerIndex, p.TeamIndex, Bot: true, Character: f.Character, Skin: f.Skin)
+                    : new SquadFight.Seat(p.PlayerId, p.PlayerIndex, p.TeamIndex, Bot: p.IsBot)));
         }
 
         log.LogInformation("Custom match {Match} started from lobby {Lobby} on map {Map} with {Count} players", launched.MatchId, lobbyId, map, all.Count);
@@ -1144,7 +1174,7 @@ internal sealed class CustomLobbyService(IServiceProvider services, IMatchLaunch
 
     // ── Lobbies ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-    private static string LobbyKey(string lobbyId) => $"custom_lobby_ssc:{lobbyId}";
+    internal static string LobbyKey(string lobbyId) => $"custom_lobby_ssc:{lobbyId}";
 
     internal static string PlayerKey(string playerId) => $"ssc_custom_lobby_player:{playerId}";
 

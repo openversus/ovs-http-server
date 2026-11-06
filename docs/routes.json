@@ -1562,6 +1562,36 @@
     "owner": "web"
   },
   {
+    "method": "GET",
+    "path": "/ovs/squad",
+    "area": "ovs",
+    "binary": null,
+    "capture": 0,
+    "server": [],
+    "notes": [
+      "C# only: the Squad Fight / Tag Team pregame picker (whether the lobby runs ovs_squad_fight (3 fighters) or ovs_tag_team (2), the roster, the player's picks)"
+    ],
+    "kind": "ovs-client",
+    "in_game": false,
+    "in_server": false,
+    "owner": "web"
+  },
+  {
+    "method": "POST",
+    "path": "/ovs/squad/picks",
+    "area": "ovs",
+    "binary": null,
+    "capture": 0,
+    "server": [],
+    "notes": [
+      "C# only: the Squad Fight pregame picker saves the player's picks (squad_picks:{player})"
+    ],
+    "kind": "ovs-client",
+    "in_game": false,
+    "in_server": false,
+    "owner": "web"
+  },
+  {
     "method": "POST",
     "path": "/ovs/quit",
     "area": "ovs",

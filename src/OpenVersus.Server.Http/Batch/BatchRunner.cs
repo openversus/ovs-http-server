@@ -240,11 +240,11 @@ public sealed class BatchRunner(
         try
         {
             using var message = new HttpRequestMessage(new HttpMethod(sub.Verb), $"{current.EdgeUrl.TrimEnd('/')}{sub.Url}");
-            if (sub.Body is not null)
-            {
-                message.Content = new ByteArrayContent(HydraEncoder.Encode(sub.Body));
-                message.Content.Headers.ContentType = new(HydraBodies.ContentType);
-            }
+            // Always the Hydra content type, as the in-process copy has it (DispatchAsync), a body or not: the owner answers
+            // Hydra only to a Hydra request (HydraBodies). A GET sent without it came back as JSON text, which the game
+            // cannot read as the item's body (the profile's recent matches, GET /matches/all, stayed empty).
+            message.Content = new ByteArrayContent(sub.Body is null ? [] : HydraEncoder.Encode(sub.Body));
+            message.Content.Headers.ContentType = new(HydraBodies.ContentType);
 
             foreach (var (name, value) in sub.Headers)
             {

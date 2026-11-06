@@ -18,6 +18,7 @@ builder.AddGameHttp(typeof(Program).Assembly);
 builder.AddSetting<AdminSettings>("Admin");
 builder.AddSetting<FfaSettings>("Ffa");
 builder.AddSetting<TestingGroundsSettings>("TestingGrounds");
+builder.AddSetting<ModeRulesSettings>("Modes");
 builder.AddSetting<TwosdaySettings>("Twosday");
 builder.AddLeaderboards();
 builder.Services.AddSingleton<LiveMatches>();

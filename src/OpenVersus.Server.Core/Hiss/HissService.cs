@@ -186,6 +186,10 @@ internal sealed class HissService(IServiceProvider services, IOptionsMonitor<His
         return config?.GetValue("CRC", BsonNull.Value) is { IsNumeric: true } value ? value.ToDouble() : DefaultCrc;
     }
 
+    // The season the game is told is current (Season:Current): its ranked event is the running one (ModeRules.ApplyTo).
+    private string CurrentSeason() =>
+        services.GetService<IOptionsMonitor<Seasons.SeasonSettings>>()?.CurrentValue.Current ?? new Seasons.SeasonSettings().Current;
+
     private async Task<HissAnswer> BuildAsync(IMongoDatabase mongo, double crc, int matchmakingCrc, FighterPassSettings fighterPass,
         Matchmaking.TestingGrounds.Schedule schedule, Matchmaking.TestingGroundsSettings testingGroundsRules, bool arenas, int arenaBotTimeout)
     {
@@ -196,6 +200,7 @@ internal sealed class HissService(IServiceProvider services, IOptionsMonitor<His
         RiftCatalog.ExtendEndTimes(answer["body"]?["Data"]?["rift-config"]?["_hydra_compressed"] as JsonObject);
         ExtendFighterPasses(answer, fighterPass);
         Matchmaking.TestingGrounds.ApplyTo(answer, schedule, testingGroundsRules);
+        Matchmaking.ModeRules.ApplyTo(answer, CurrentSeason());
         Arenas.ArenaHiss.ApplyTo(answer, arenas, arenaBotTimeout);
         byte[] hydra = HydraEncoder.Encode(answer, compression: CompressionLevel.Optimal);
         log.LogInformation("Built the hiss answer for CRC {Crc}: {Assets} data assets, {Bytes} bytes, {Ms:F0} ms",
@@ -206,6 +211,7 @@ internal sealed class HissService(IServiceProvider services, IOptionsMonitor<His
             RiftCatalog.ExtendEndTimes(json["body"]?["Data"]?["rift-config"]?["_hydra_compressed"] as JsonObject);
             ExtendFighterPasses(json, fighterPass);
             Matchmaking.TestingGrounds.ApplyTo(json, schedule, testingGroundsRules);
+            Matchmaking.ModeRules.ApplyTo(json, CurrentSeason());
             Arenas.ArenaHiss.ApplyTo(json, arenas, arenaBotTimeout);
             return Js.Stringify(json);
         });

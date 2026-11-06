@@ -31,7 +31,9 @@ namespace OpenVersus.Server.Core.Matchmaking;
 public sealed class TestingGroundsSettings
 {
     [Description("Testing Grounds (unranked matches with OpenVersus's mutators): 1v1 every day, 2v2 on the days not in Ffa:Days (while Ffa:WeekendOnly is on) and during Twosday, when 1v1 searches go to 2v2. Off: neither is ever open, and the menu shows FFA all week.")]
-    public bool Enabled { get; set; } = true;
+    // Off since 2026-11-06 (Tuggernuts: ranked 1v1 and 2v2 "take the testing grounds rules"; ModeRules.cs): its queues and
+    // tiles are gone and FFA's tile shows all week. On again for the next experiment.
+    public bool Enabled { get; set; }
 
     [Description("Open every day, FFA's days included (the menu then shows 2v2 Testing Grounds, not FFA): for testing, or an event. Off: on their days, and during Twosday.")]
     public bool AlwaysOpen { get; set; }
@@ -259,6 +261,9 @@ public static class TestingGrounds
             toggles[FfaEventQueue] = schedule.FfaTile;
             toggles[OneVsOne.EventQueue] = schedule.OneVsOne;
             toggles[TwoVsTwo.EventQueue] = schedule.TwoVsTwo;
+            // The game's Ranked column and its queues (2026-11-06, ModeRules.cs: ranked plays the Testing Grounds rules);
+            // the catalog had them off.
+            toggles["IsRankedQueueEnabled"] = true;
         }
 
         var queues = data?["event-queue-config"]?["_hydra_compressed"];

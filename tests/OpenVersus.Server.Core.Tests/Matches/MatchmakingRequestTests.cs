@@ -148,14 +148,21 @@ public sealed class MatchmakingRequestTests : IAsyncLifetime
     // FFA always open unless a test says otherwise (FfaScheduleTests has the window). Twosday off unless a test turns it
     // on (Twosday:Enabled), so a run on a real Tuesday evening is like any other.
     private MatchmakingRequestService Service(MongoDB.Driver.IMongoDatabase? mongo = null, FfaSettings? ffa = null, TimeProvider? time = null, bool withRedis = true,
-        TestingGroundsSettings? testingGrounds = null, BetaSpeedSettings? betaSpeed = null, RankedSettings? ranked = null, bool twosday = false, bool party = false)
+        TestingGroundsSettings? testingGrounds = null, BetaSpeedSettings? betaSpeed = null, RankedSettings? ranked = null, bool twosday = false, bool party = false,
+        ModeRulesSettings? modes = null)
     {
         var collection = new ServiceCollection();
         collection.Configure<TwosdaySettings>(o => o.Enabled = twosday);
-        if (testingGrounds is not null)
+        // Testing Grounds on for these tests (off by default since 2026-11-06: ranked plays its rules, ModeRules.cs).
+        collection.AddSingleton<IOptionsMonitor<TestingGroundsSettings>>(new TestOptions<TestingGroundsSettings>(testingGrounds ?? new TestingGroundsSettings { Enabled = true }));
+        // What the services read FFA's schedule from (Testing Grounds' schedule): FFA on its days, as these tests were written.
+        collection.AddSingleton<IOptionsMonitor<FfaSettings>>(new TestOptions<FfaSettings>(new FfaSettings { WeekendOnly = true }));
+        // The regular queues without mutators unless a test gives them (ModeRules.cs: ranked's Beta Speed refuses a request
+        // that reports no speed).
+        collection.AddSingleton<IOptionsMonitor<ModeRulesSettings>>(new TestOptions<ModeRulesSettings>(modes ?? new ModeRulesSettings
         {
-            collection.AddSingleton<IOptionsMonitor<TestingGroundsSettings>>(new TestOptions<TestingGroundsSettings>(testingGrounds));
-        }
+            NormalMutators = "", Ranked1v1Mutators = "", Ranked2v2Mutators = "",
+        }));
 
         if (betaSpeed is not null)
         {
@@ -329,7 +336,7 @@ public sealed class MatchmakingRequestTests : IAsyncLifetime
 
         Assert.Equal(200, answer.Status);
         var body = answer.Body.AsObject();
-        Assert.Equal("1v1-retail", (string?)body["criteria_slug"]);
+        Assert.Equal("ranked-1v1-retail", (string?)body["criteria_slug"]);
         Assert.Equal("id", body.Last().Key);
         Assert.Equal("0000000000000000000b0900", (string?)body["players"]![Me]!["id"]);
         Assert.Null(body["party_id"]);
@@ -360,20 +367,20 @@ public sealed class MatchmakingRequestTests : IAsyncLifetime
         var tuesdayEvening = new Clock(DateTimeOffset.Parse("2026-10-06T20:00:00Z"));
         var testingGrounds = Asking(Me) with { BetaSpeed = "110" };
 
-        var answer = (await Service(time: tuesdayEvening, twosday: true).RequestAsync("1v1-retail", Asking(Me), CancellationToken.None))!;
-        Assert.Equal("1v1-retail", (string?)answer.Body["criteria_slug"]);
+        var answer = (await Service(time: tuesdayEvening, twosday: true).RequestAsync("ranked-1v1-retail", Asking(Me), CancellationToken.None))!;
+        Assert.Equal("ranked-1v1-retail", (string?)answer.Body["criteria_slug"]);
         await answer.After!();
         var ticket = Js.Parse(await QueuedAsync())!;
         Assert.Equal("2v2", (string?)ticket["matchType"]);
         Assert.Equal([Me], ticket["players"]!.AsArray().Select(p => (string?)p!["id"]));
 
-        answer = (await Service(ffa: new FfaSettings(), time: tuesdayEvening, twosday: true).RequestAsync(TestingGrounds.Criteria, testingGrounds, CancellationToken.None))!;
+        answer = (await Service(ffa: new FfaSettings { WeekendOnly = true }, time: tuesdayEvening, twosday: true).RequestAsync(TestingGrounds.Criteria, testingGrounds, CancellationToken.None))!;
         Assert.Equal(TestingGrounds.Criteria, (string?)answer.Body["criteria_slug"]);
         await answer.After!();
         Assert.Equal(TestingGrounds.TwoVsTwo.List, (string?)Js.Parse(await QueuedAsync())!["matchType"]);
 
         // 2v2 Testing Grounds off: a 1v1 Testing Grounds search stays 1v1.
-        answer = (await Service(ffa: new FfaSettings(), time: tuesdayEvening, twosday: true, testingGrounds: new TestingGroundsSettings { TwoVsTwoEnabled = false })
+        answer = (await Service(ffa: new FfaSettings { WeekendOnly = true }, time: tuesdayEvening, twosday: true, testingGrounds: new TestingGroundsSettings { Enabled = true, TwoVsTwoEnabled = false })
             .RequestAsync(TestingGrounds.Criteria, testingGrounds, CancellationToken.None))!;
         await answer.After!();
         Assert.Equal(TestingGrounds.OneVsOne.List, (string?)Js.Parse(await QueuedAsync())!["matchType"]);
@@ -382,7 +389,7 @@ public sealed class MatchmakingRequestTests : IAsyncLifetime
         await answer.After!();
         Assert.Equal(MatchmakingWorker.Casual1v1, (string?)Js.Parse(await QueuedAsync())!["matchType"]);
 
-        answer = (await Service(time: tuesdayEvening, twosday: false).RequestAsync("1v1-retail", Asking(Me), CancellationToken.None))!;
+        answer = (await Service(time: tuesdayEvening, twosday: false).RequestAsync("ranked-1v1-retail", Asking(Me), CancellationToken.None))!;
         await answer.After!();
         Assert.Equal("1v1", (string?)Js.Parse(await QueuedAsync())!["matchType"]);
 
@@ -390,7 +397,7 @@ public sealed class MatchmakingRequestTests : IAsyncLifetime
         // request, the party whole.
         await PlayerAsync(Mate);
         await LobbyAsync(Me, Mate);
-        answer = (await Service(ffa: new FfaSettings(), time: tuesdayEvening, twosday: true).RequestAsync(TestingGrounds.Criteria, testingGrounds, CancellationToken.None))!;
+        answer = (await Service(ffa: new FfaSettings { WeekendOnly = true }, time: tuesdayEvening, twosday: true).RequestAsync(TestingGrounds.Criteria, testingGrounds, CancellationToken.None))!;
         Assert.Equal(TestingGrounds.TwoVsTwo.Criteria, (string?)answer.Body["criteria_slug"]);
         await answer.After!();
         ticket = Js.Parse(await QueuedAsync())!;
@@ -409,7 +416,7 @@ public sealed class MatchmakingRequestTests : IAsyncLifetime
         var wednesday = new Clock(DateTimeOffset.Parse("2026-10-07T18:00:00Z"));
         var request = Asking(Me) with { BetaSpeed = "110" };
 
-        var answer = (await Service(ffa: new FfaSettings(), time: wednesday).RequestAsync("EVT_4_Player_2-retail", request, CancellationToken.None))!;
+        var answer = (await Service(ffa: new FfaSettings { WeekendOnly = true }, time: wednesday).RequestAsync("EVT_4_Player_2-retail", request, CancellationToken.None))!;
         Assert.Equal("EVT_4_Player_2-retail", (string?)answer.Body["criteria_slug"]);
         Assert.Equal(Lobby, (string?)answer.Body["party_id"]);
         await answer.After!();
@@ -418,8 +425,8 @@ public sealed class MatchmakingRequestTests : IAsyncLifetime
         Assert.Equal([Me, Mate], ticket["players"]!.AsArray().Select(p => (string?)p!["id"]));
 
         var saturday = new Clock(DateTimeOffset.Parse("2026-10-03T15:00:00Z"));
-        answer = (await Service(ffa: new FfaSettings(), time: saturday).RequestAsync("EVT_4_Player_2", request, CancellationToken.None))!;
-        Assert.Equal((200, Js.Stringify(TestingGrounds.ClosedFailure(TestingGrounds.TwoVsTwo, new FfaSettings()))), (answer.Status, Js.Stringify(answer.Body)));
+        answer = (await Service(ffa: new FfaSettings { WeekendOnly = true }, time: saturday).RequestAsync("EVT_4_Player_2", request, CancellationToken.None))!;
+        Assert.Equal((200, Js.Stringify(TestingGrounds.ClosedFailure(TestingGrounds.TwoVsTwo, new FfaSettings { WeekendOnly = true }))), (answer.Status, Js.Stringify(answer.Body)));
         // Closed: once the refusal has gone, the whole lobby is disconnected a second later, so their games log in again
         // and show the queues that are open now.
         Assert.Empty(await Db.SortedSetRangeByRankAsync(DelayedMessages.Key));
@@ -430,7 +437,7 @@ public sealed class MatchmakingRequestTests : IAsyncLifetime
         Assert.All(due, d => Assert.Equal(saturday.GetUtcNow().AddSeconds(1).ToUnixTimeMilliseconds(), (long)d.Score));
 
         // Another Beta Speed than the server's: told to restart.
-        answer = (await Service(ffa: new FfaSettings(), time: wednesday).RequestAsync("EVT_4_Player_2-retail", request with { BetaSpeed = "100" }, CancellationToken.None))!;
+        answer = (await Service(ffa: new FfaSettings { WeekendOnly = true }, time: wednesday).RequestAsync("EVT_4_Player_2-retail", request with { BetaSpeed = "100" }, CancellationToken.None))!;
         Assert.Equal((200, Js.Stringify(TestingGrounds.BetaSpeedFailure())), (answer.Status, Js.Stringify(answer.Body)));
     }
 
@@ -455,7 +462,7 @@ public sealed class MatchmakingRequestTests : IAsyncLifetime
         }
 
         var wednesday = new Clock(DateTimeOffset.Parse("2026-10-07T18:00:00Z"));
-        var service = Service(ffa: new FfaSettings(), time: wednesday, testingGrounds: new TestingGroundsSettings { SplitParties = true }, party: true);
+        var service = Service(ffa: new FfaSettings { WeekendOnly = true }, time: wednesday, testingGrounds: new TestingGroundsSettings { Enabled = true, SplitParties = true }, party: true);
         var answer = (await service.RequestAsync("EVT_4_Player_2-retail", Asking(Me) with { BetaSpeed = "110" }, CancellationToken.None))!;
         Assert.Equal("EVT_4_Player_2-retail", (string?)answer.Body["criteria_slug"]);
         Assert.Equal([Me], answer.Body["players"]!.AsObject().Select(p => p.Key));
@@ -511,10 +518,10 @@ public sealed class MatchmakingRequestTests : IAsyncLifetime
         await PlayerAsync(Mate, character: "character_taz");
         await LobbyAsync(Me, Mate);
 
-        var answer = (await Service().RequestAsync("1v1-retail", Asking(Me), CancellationToken.None))!;
+        var answer = (await Service().RequestAsync("ranked-1v1-retail", Asking(Me), CancellationToken.None))!;
 
         var body = answer.Body.AsObject();
-        Assert.Equal("2v2-retail", (string?)body["criteria_slug"]);
+        Assert.Equal("ranked-2v2-retail", (string?)body["criteria_slug"]);
         Assert.Equal("id", body.First().Key);
         Assert.Equal(Lobby, (string?)body["party_id"]);
         Assert.Equal(2, (int)body["data"]!["player_count"]!);
@@ -569,7 +576,26 @@ public sealed class MatchmakingRequestTests : IAsyncLifetime
     public async Task AnOtherCriteriaIsNotAnswered()
     {
         Skip.If(_redis is null, "set OVS_TEST_REDIS to run");
-        Assert.Null(await Service().RequestAsync("ranked-2v2-retail", Asking(Me), CancellationToken.None));
+        Assert.Null(await Service().RequestAsync("ranked-3v3-retail", Asking(Me), CancellationToken.None));
+    }
+
+    [SkippableFact]
+    // 2026-11-06 (Matchmaking/ModeRules.cs): the game's normal 1v1 is the Casual queue's list, answered with its own criteria;
+    // ranked, with its Beta Speed, refuses a game that reports no speed and takes one that runs the server's.
+    public async Task NormalIsCasualAndRankedRunsBetaSpeed()
+    {
+        Skip.If(_redis is null, "set OVS_TEST_REDIS to run");
+        await PlayerAsync(Me);
+
+        var normal = (await Service().RequestAsync("1v1-retail", Asking(Me), CancellationToken.None))!;
+        Assert.Equal("1v1-retail", (string?)normal.Body["criteria_slug"]);
+        await normal.After!();
+        Assert.Equal(MatchmakingWorker.Casual1v1, (string?)Js.Parse(await QueuedAsync())!["matchType"]);
+
+        var refused = (await Service(modes: new ModeRulesSettings()).RequestAsync("ranked-1v1-retail", Asking(Me), CancellationToken.None))!;
+        Assert.Equal((200, Js.Stringify(TestingGrounds.BetaSpeedFailure())), (refused.Status, Js.Stringify(refused.Body)));
+        var ranked = (await Service(modes: new ModeRulesSettings()).RequestAsync("ranked-1v1-retail", Asking(Me) with { BetaSpeed = "110" }, CancellationToken.None))!;
+        Assert.Equal("ranked-1v1-retail", (string?)ranked.Body["criteria_slug"]);
     }
 
     [SkippableFact]
@@ -664,7 +690,7 @@ public sealed class MatchmakingRequestTests : IAsyncLifetime
             await mongo.GetCollection<MongoDB.Bson.BsonDocument>("eloratings").InsertOneAsync(
                 new MongoDB.Bson.BsonDocument { ["account_id"] = Me, ["elo_1v1"] = 1000, ["characters_1v1"] = rated });
 
-            var answer = (await Service(mongo).RequestAsync("1v1-retail", Asking(Me), CancellationToken.None))!;
+            var answer = (await Service(mongo).RequestAsync("ranked-1v1-retail", Asking(Me), CancellationToken.None))!;
             await answer.After!();
             string rolled = (string?)await Db.HashGetAsync($"connections:{Me}", "character") ?? "";
             int index = BotFighters.All.Select(f => f.Character).ToList().IndexOf(rolled);
@@ -709,7 +735,7 @@ public sealed class MatchmakingRequestTests : IAsyncLifetime
 
             Assert.Equal(1, await ratings.CountDocumentsAsync(MongoDB.Driver.FilterDefinition<MongoDB.Bson.BsonDocument>.Empty));
 
-            var regular = (await Service(mongo).RequestAsync("1v1-retail", Asking(Me), CancellationToken.None))!;
+            var regular = (await Service(mongo).RequestAsync("ranked-1v1-retail", Asking(Me), CancellationToken.None))!;
             await regular.After!();
             var regularTicket = Js.Parse(await QueuedAsync())!;
             Assert.Equal(1500, (double)regularTicket["players"]![0]!["skill"]!);
@@ -775,7 +801,7 @@ public sealed class MatchmakingRequestTests : IAsyncLifetime
     // The skill of the player's ranked 1v1 ticket, queued now.
     private async Task<double> SkillOfAsync(string player, MongoDB.Driver.IMongoDatabase mongo, RankedSettings? ranked = null)
     {
-        var answer = (await Service(mongo, ranked: ranked).RequestAsync("1v1-retail", Asking(player), CancellationToken.None))!;
+        var answer = (await Service(mongo, ranked: ranked).RequestAsync("ranked-1v1-retail", Asking(player), CancellationToken.None))!;
         await answer.After!();
         double skill = (double)Js.Parse(await QueuedAsync())!["players"]![0]!["skill"]!;
         await Db.KeyDeleteAsync("1v1");
@@ -937,10 +963,10 @@ public sealed class MatchmakingRequestTests : IAsyncLifetime
     public async Task AnFfaRequestOutsideTheWindowIsRefused()
     {
         var wednesday = new Clock(DateTimeOffset.Parse("2026-10-07T18:00:00Z"));
-        var service = Service(ffa: new FfaSettings(), time: wednesday, withRedis: false);
+        var service = Service(ffa: new FfaSettings { WeekendOnly = true }, time: wednesday, withRedis: false);
 
         var answer = (await service.RequestAsync("ffa", Asking(Me), CancellationToken.None))!;
-        Assert.Equal((200, Js.Stringify(FfaSchedule.ClosedFailure(new FfaSettings()))), (answer.Status, Js.Stringify(answer.Body)));
+        Assert.Equal((200, Js.Stringify(FfaSchedule.ClosedFailure(new FfaSettings { WeekendOnly = true }))), (answer.Status, Js.Stringify(answer.Body)));
         // Then the searcher is disconnected (MatchmakingRequestTests' 2v2 Testing Grounds test runs it), to log in again.
         Assert.NotNull(answer.After);
 
@@ -959,7 +985,7 @@ public sealed class MatchmakingRequestTests : IAsyncLifetime
     // request goes on to the queue, the first thing that needs it.
     public async Task ATestingGroundsRequestMustRunTheServersBetaSpeed(string? reported, bool accepted)
     {
-        var service = Service(withRedis: false, testingGrounds: new TestingGroundsSettings { AlwaysOpen = true }, betaSpeed: new BetaSpeedSettings { Percent = 120 });
+        var service = Service(withRedis: false, testingGrounds: new TestingGroundsSettings { Enabled = true, AlwaysOpen = true }, betaSpeed: new BetaSpeedSettings { Percent = 120 });
         var request = Asking(Me) with { BetaSpeed = reported };
 
         if (accepted)

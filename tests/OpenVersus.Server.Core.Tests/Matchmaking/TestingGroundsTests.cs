@@ -13,7 +13,7 @@ namespace OpenVersus.Server.Core.Tests.Matchmaking;
 /// </summary>
 public sealed class TestingGroundsTests
 {
-    private static readonly TestingGroundsSettings s_on = new();
+    private static readonly TestingGroundsSettings s_on = new() { Enabled = true };
 
     [Theory]
     // The days FFA is not (Monday, Wednesday, Friday and Sunday, New York time) are 2v2's: Wednesday, Friday 00:00 and a
@@ -27,11 +27,11 @@ public sealed class TestingGroundsTests
     public void TwoVsTwoTakesFfasPlaceAndOneVsOneIsOpenEveryDay(string now, bool twoVsTwo)
     {
         var at = DateTimeOffset.Parse(now);
-        var schedule = TestingGrounds.ScheduleAt(at, s_on, new FfaSettings());
+        var schedule = TestingGrounds.ScheduleAt(at, s_on, new FfaSettings { WeekendOnly = true });
         Assert.True(schedule.OneVsOne);
         Assert.Equal(twoVsTwo, schedule.TwoVsTwo);
         Assert.NotEqual(twoVsTwo, schedule.FfaTile);
-        Assert.NotEqual(twoVsTwo, FfaSchedule.IsOpen(at, new FfaSettings()));
+        Assert.NotEqual(twoVsTwo, FfaSchedule.IsOpen(at, new FfaSettings { WeekendOnly = true }));
     }
 
     [Fact]
@@ -41,15 +41,15 @@ public sealed class TestingGroundsTests
     {
         var tuesday = new DateTimeOffset(2026, 10, 13, 22, 0, 0, TimeSpan.FromHours(-4));
         var wednesday = new DateTimeOffset(2026, 10, 14, 22, 0, 0, TimeSpan.FromHours(-4));
-        Assert.Equal(new TestingGrounds.Schedule(true, true, false), TestingGrounds.ScheduleAt(tuesday, s_on, new FfaSettings(), twosday: true));
+        Assert.Equal(new TestingGrounds.Schedule(true, true, false), TestingGrounds.ScheduleAt(tuesday, s_on, new FfaSettings { WeekendOnly = true }, twosday: true));
         // Twosday moved onto a 2v2 day by its hash: the same.
-        Assert.Equal(new TestingGrounds.Schedule(true, true, false), TestingGrounds.ScheduleAt(wednesday, s_on, new FfaSettings(), twosday: true));
+        Assert.Equal(new TestingGrounds.Schedule(true, true, false), TestingGrounds.ScheduleAt(wednesday, s_on, new FfaSettings { WeekendOnly = true }, twosday: true));
         // 2v2 off: as any day with 2v2 off.
         Assert.Equal(new TestingGrounds.Schedule(true, false, true),
-            TestingGrounds.ScheduleAt(tuesday, new TestingGroundsSettings { TwoVsTwoEnabled = false }, new FfaSettings(), twosday: true));
+            TestingGrounds.ScheduleAt(tuesday, new TestingGroundsSettings { Enabled = true, TwoVsTwoEnabled = false }, new FfaSettings { WeekendOnly = true }, twosday: true));
         // Always open: as any day.
         Assert.Equal(new TestingGrounds.Schedule(true, true, false),
-            TestingGrounds.ScheduleAt(tuesday, new TestingGroundsSettings { AlwaysOpen = true }, new FfaSettings(), twosday: true));
+            TestingGrounds.ScheduleAt(tuesday, new TestingGroundsSettings { Enabled = true, AlwaysOpen = true }, new FfaSettings { WeekendOnly = true }, twosday: true));
         Assert.False(s_on.AlwaysOpen);
     }
 
@@ -69,7 +69,7 @@ public sealed class TestingGroundsTests
         Assert.Equal("2v2", TestingGrounds.LoginMode(open, "evtq_ffa"));
         Assert.Equal("1v1", TestingGrounds.LoginMode(nothing, "1v1"));
         Assert.Equal("2v2", TestingGrounds.LoginMode(nothing, ""));
-        Assert.Equal("evtq_2v2testinggrounds", new LobbySettings().LoginMode);
+        Assert.Equal("2v2", new LobbySettings().LoginMode);
     }
 
     [Fact]
@@ -78,12 +78,12 @@ public sealed class TestingGroundsTests
         var wednesday = DateTimeOffset.Parse("2026-10-07T18:00:00Z");
         var saturday = DateTimeOffset.Parse("2026-10-03T15:00:00Z");
         // Testing Grounds off: neither queue, and FFA's tile all week, as before Testing Grounds existed.
-        Assert.Equal(new TestingGrounds.Schedule(false, false, true), TestingGrounds.ScheduleAt(wednesday, new TestingGroundsSettings { Enabled = false }, new FfaSettings()));
+        Assert.Equal(new TestingGrounds.Schedule(false, false, true), TestingGrounds.ScheduleAt(wednesday, new TestingGroundsSettings { Enabled = false }, new FfaSettings { WeekendOnly = true }));
         // 2v2 off: 1v1 stays, FFA's tile shows all week.
-        Assert.Equal(new TestingGrounds.Schedule(true, false, true), TestingGrounds.ScheduleAt(wednesday, new TestingGroundsSettings { TwoVsTwoEnabled = false }, new FfaSettings()));
+        Assert.Equal(new TestingGrounds.Schedule(true, false, true), TestingGrounds.ScheduleAt(wednesday, new TestingGroundsSettings { Enabled = true, TwoVsTwoEnabled = false }, new FfaSettings { WeekendOnly = true }));
         // FFA every day: 2v2 never opens, FFA's tile always shows.
         Assert.Equal(new TestingGrounds.Schedule(true, false, true), TestingGrounds.ScheduleAt(wednesday, s_on, new FfaSettings { WeekendOnly = false }));
-        Assert.Equal(new TestingGrounds.Schedule(true, false, true), TestingGrounds.ScheduleAt(saturday, s_on, new FfaSettings()));
+        Assert.Equal(new TestingGrounds.Schedule(true, false, true), TestingGrounds.ScheduleAt(saturday, s_on, new FfaSettings { WeekendOnly = true }));
         Assert.True(s_on.Enabled);
         Assert.True(s_on.TwoVsTwoEnabled);
     }
@@ -107,10 +107,10 @@ public sealed class TestingGroundsTests
     public void TheClosedAnswerNamesTheQueuesDays()
     {
         Assert.Equal("1v1 Testing Grounds is open every day; during Twosday its searches go to 2v2 Testing Grounds.",
-            (string?)TestingGrounds.ClosedFailure(TestingGrounds.OneVsOne, new FfaSettings())["body"]!["ErrorMessage"]);
+            (string?)TestingGrounds.ClosedFailure(TestingGrounds.OneVsOne, new FfaSettings { WeekendOnly = true })["body"]!["ErrorMessage"]);
         Assert.Equal(
             "2v2 Testing Grounds is open Monday, Wednesday, Friday and Sunday (US Eastern) and during Twosday; Free For All takes its place on Tuesday, Thursday and Saturday.",
-            (string?)TestingGrounds.ClosedFailure(TestingGrounds.TwoVsTwo, new FfaSettings())["body"]!["ErrorMessage"]);
+            (string?)TestingGrounds.ClosedFailure(TestingGrounds.TwoVsTwo, new FfaSettings { WeekendOnly = true })["body"]!["ErrorMessage"]);
     }
 
     [Fact]
@@ -138,18 +138,18 @@ public sealed class TestingGroundsTests
     {
         Assert.Equal(6, s_on.TwoVsTwoLives);
         Assert.Equal(12, TestingGrounds.RingoutsOf(s_on, TestingGrounds.TwoVsTwo));
-        Assert.Equal(8, TestingGrounds.RingoutsOf(new TestingGroundsSettings { TwoVsTwoLives = 4 }, TestingGrounds.TwoVsTwo));
+        Assert.Equal(8, TestingGrounds.RingoutsOf(new TestingGroundsSettings { Enabled = true, TwoVsTwoLives = 4 }, TestingGrounds.TwoVsTwo));
         Assert.Null(TestingGrounds.RingoutsOf(s_on, TestingGrounds.OneVsOne));
-        Assert.Null(TestingGrounds.RingoutsOf(new TestingGroundsSettings { TwoVsTwoMutators = "ovs_beta_speed" }, TestingGrounds.TwoVsTwo));
+        Assert.Null(TestingGrounds.RingoutsOf(new TestingGroundsSettings { Enabled = true, TwoVsTwoMutators = "ovs_beta_speed" }, TestingGrounds.TwoVsTwo));
     }
 
     [Fact]
     public void ItsMutatorsComeFromTheSettings()
     {
-        var settings = new TestingGroundsSettings { Mutators = " ovs_beta_speed , ,ovs_friendly_fire,ovs_beta_speed", TwoVsTwoMutators = "ovs_shield_hp" };
+        var settings = new TestingGroundsSettings { Enabled = true, Mutators = " ovs_beta_speed , ,ovs_friendly_fire,ovs_beta_speed", TwoVsTwoMutators = "ovs_shield_hp" };
         Assert.Equal(["ovs_beta_speed", "ovs_friendly_fire"], TestingGrounds.MutatorsOf(settings));
         Assert.Equal(["ovs_shield_hp"], TestingGrounds.MutatorsOf(settings, TestingGrounds.TwoVsTwo));
-        Assert.Empty(TestingGrounds.MutatorsOf(new TestingGroundsSettings { Mutators = "" }));
+        Assert.Empty(TestingGrounds.MutatorsOf(new TestingGroundsSettings { Enabled = true, Mutators = "" }));
     }
 
     [Fact]
@@ -165,8 +165,8 @@ public sealed class TestingGroundsTests
         }
 
         // Without the mutator the speed does not matter.
-        Assert.False(TestingGrounds.WrongBetaSpeed(new TestingGroundsSettings { Mutators = "ovs_shield_hp" }, betaSpeed, null));
-        Assert.False(TestingGrounds.WrongBetaSpeed(new TestingGroundsSettings { TwoVsTwoMutators = "ovs_shield_hp" }, TestingGrounds.TwoVsTwo, betaSpeed, null));
+        Assert.False(TestingGrounds.WrongBetaSpeed(new TestingGroundsSettings { Enabled = true, Mutators = "ovs_shield_hp" }, betaSpeed, null));
+        Assert.False(TestingGrounds.WrongBetaSpeed(new TestingGroundsSettings { Enabled = true, TwoVsTwoMutators = "ovs_shield_hp" }, TestingGrounds.TwoVsTwo, betaSpeed, null));
         var failure = TestingGrounds.BetaSpeedFailure();
         Assert.Equal(1, failure["return_code"]!.GetValue<int>());
         Assert.Equal("BetaSpeedChanged", failure["body"]!["ErrorCode"]!.GetValue<string>());

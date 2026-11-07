@@ -25,9 +25,16 @@ public sealed class LiveMatches(IServiceProvider services, IOpsService ops, IOpt
     public const string TestingGroundsQueue = TestingGrounds.ListedMode;
     public const string TestingGrounds2v2Queue = "2v2 Testing Grounds";
     public const string ArenaQueue = "Arena";
-    private static readonly string[] s_queues = ["1v1", "2v2", "FFA", TestingGroundsQueue, TestingGrounds2v2Queue, ArenaQueue];
+    // 2026-11-06 (Matchmaking/ModeRules.cs): "1v1" and "2v2" are the normal queues (the Casual lists, unranked), "Ranked 1v1"
+    // and "Ranked 2v2" the rated lists (1v1, 2v2); Testing Grounds is off, its queues kept for the page.
+    public const string Ranked1v1Queue = "Ranked 1v1", Ranked2v2Queue = "Ranked 2v2";
+    private static readonly string[] s_queues = ["1v1", "2v2", "FFA", Ranked1v1Queue, Ranked2v2Queue, TestingGroundsQueue, TestingGrounds2v2Queue, ArenaQueue];
     private static string ListOf(string queue) => queue switch
     {
+        "1v1" => "casual1v1",
+        "2v2" => "casual2v2",
+        Ranked1v1Queue => "1v1",
+        Ranked2v2Queue => "2v2",
         TestingGroundsQueue => TestingGrounds.List,
         TestingGrounds2v2Queue => TestingGrounds.TwoVsTwo.List,
         ArenaQueue => ArenaMatchmaking.List,
@@ -171,6 +178,7 @@ public sealed class LiveMatches(IServiceProvider services, IOpsService ops, IOpt
             ["testingGroundsOpen"] = testingGroundsOpen,
             ["testingGrounds2v2Open"] = testingGrounds2v2Open,
             ["twosday"] = twosday,
+            ["rankedOpen"] = true,
             ["arenaOpen"] = ArenaHiss.IsEnabled(services),
             ["generatedAt"] = now.ToUnixTimeMilliseconds(),
         };

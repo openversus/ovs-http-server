@@ -19,7 +19,8 @@ namespace OpenVersus.Server.Core.CustomLobbies;
 //                 Teams: who else is in it, for the picks they share), squad_picks:{other player} (theirs)
 // Redis, written  squad_picks:{player}: the player's picks, a JSON array of character slugs exactly as the client sent
 //                 them (0 to 3, distinct, each in the roster); EX 2 hours, renewed by every save
-// Mongo, read     dataassets: the enabled CharacterData rows (slug, assetPath)
+// Mongo, read     dataassets: the enabled CharacterData rows (slug, assetPath); the enabled SkinData (assetPath,
+//                 character_slug) and MvsPerkHsda (slug) rows a pick's skin and perks must be (SquadFight.Catalog)
 
 /// <summary>Squad Fight: whether a player's lobby runs it, the fighters they can pick, and their picks.</summary>
 public static class SquadFight
@@ -308,7 +309,7 @@ public static class SquadFight
     public sealed record Seat(string AccountId, int PlayerIndex, int Team, bool Bot = false, string? Character = null, string? Skin = null);
 
     /// <summary>A player's squad: picks (slugs) and the skins chosen for them ({slug: SkinData asset path}).</summary>
-    public sealed record Squad(List<string> Picks, Dictionary<string, string> Skins);
+    public sealed record Squad(List<string> Picks, Dictionary<string, string> Skins, Dictionary<string, List<string>>? Perks = null);
 
     /// <summary>
     /// The skins in a picks body (<c>"skins": {slug: path}</c>, optional): for the picked slugs only (a choice for a fighter no
@@ -344,6 +345,183 @@ public static class SquadFight
         return (skins, null);
     }
 
+    // -- Perks per pick (2026-11-05, Tuggernuts: EDIT PERKS cycles each fighter through "all 6" of its perk sets) --------------
+    //
+    // The client picks one of six sets for each fighter (the game's three premade sets and the player's three custom pages
+    // for that character, GET /ovs/squad "perkPages") and sends the set's perks, resolved: "perks": {slug: [perk slug, ...]}.
+    // They are saved and locked with the picks and frozen into the match like the skins, so every client applies the same
+    // perks when a fighter comes in.
+    //
+    // Redis, written  squad_perks:{player} ({slug: [perk slugs]}; EX PicksTtl, with the picks)
+    // Mongo, read     perkpages {account_id: ObjectId}: perk_pages (as perks_get_all_pages reads it)
+
+    /// <summary>The most perks a set holds (signature, team, strong ability, ability).</summary>
+    public const int PerksPerSet = 4;
+
+    public static string PerksKey(string playerId) => $"squad_perks:{playerId}";
+
+    private static bool IsPerkSlug(string s) =>
+        s.Length is > 5 and <= 96 && s.StartsWith("perk_", StringComparison.Ordinal) && s.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
+
+    /// <summary>
+    /// The perks in a picks body (<c>"perks": {slug: [perk slug, ...]}</c>, optional): for the picked slugs only, each 1 to
+    /// <see cref="PerksPerSet"/> perk slugs ("perk_" and letters, digits, underscores). Null with the reason when "perks" is
+    /// there but not that.
+    /// </summary>
+    public static (Dictionary<string, List<string>>? Perks, string? Error) ValidatePerks(JsonNode? body, IReadOnlyCollection<string> picks)
+    {
+        var perks = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        if (body is not JsonObject fields || fields["perks"] is null)
+        {
+            return (perks, null);
+        }
+
+        if (fields["perks"] is not JsonObject map)
+        {
+            return (null, "perks must be an object of slug: [perk slug, ...]");
+        }
+
+        foreach (var (slug, value) in map)
+        {
+            if (value is not JsonArray list || list.Count is 0 or > PerksPerSet)
+            {
+                return (null, $"perks must be lists of 1 to {PerksPerSet} perk slugs");
+            }
+
+            var set = new List<string>();
+            foreach (var item in list)
+            {
+                if (item is not JsonValue v || !v.TryGetValue(out string? perk) || !IsPerkSlug(perk))
+                {
+                    return (null, "perks must be perk slugs");
+                }
+
+                set.Add(perk);
+            }
+
+            if (picks.Contains(slug, StringComparer.Ordinal))
+            {
+                perks[slug] = set;
+            }
+        }
+
+        return (perks, null);
+    }
+
+    /// <summary>Saves the perks chosen for the player's picks, as long as the picks are kept.</summary>
+    public static Task SavePerksAsync(IDatabase redis, string playerId, IReadOnlyDictionary<string, List<string>> perks) =>
+        redis.StringSetAsync(PerksKey(playerId), Js.Stringify(PerksJson(perks)), PicksTtl);
+
+    /// <summary>The perks the player chose for their picks; none when there are none or what is stored is not an object.</summary>
+    public static async Task<Dictionary<string, List<string>>> PerksAsync(IDatabase redis, string playerId)
+    {
+        var raw = await redis.StringGetAsync(PerksKey(playerId));
+        try
+        {
+            return !raw.IsNullOrEmpty && JsonNode.Parse(raw.ToString()) is JsonObject map ? Perks(map) : new(StringComparer.Ordinal);
+        }
+        catch (JsonException)
+        {
+            return new(StringComparer.Ordinal);
+        }
+    }
+
+    private static Dictionary<string, List<string>> Perks(JsonObject map) =>
+        map.Where(p => p.Value is JsonArray).ToDictionary(p => p.Key,
+            p => ((JsonArray)p.Value!).Select(v => v is JsonValue s && s.TryGetValue(out string? perk) && IsPerkSlug(perk) ? perk : null).OfType<string>().Take(PerksPerSet).ToList(),
+            StringComparer.Ordinal);
+
+    private static JsonObject PerksJson(IReadOnlyDictionary<string, List<string>> perks) =>
+        new(perks.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => KeyValuePair.Create(p.Key, (JsonNode?)new JsonArray([.. p.Value.Select(v => (JsonNode?)v)]))));
+
+    /// <summary>
+    /// The player's saved custom perk pages, as perks_get_all_pages reads them: <c>{character slug: {"0": {DisplayName,
+    /// Description, Perks: [perk slug, ...]}, ...}}</c>; {} when there are none, the id is no ObjectId or the read fails.
+    /// </summary>
+    public static async Task<JsonObject> PerkPagesAsync(IMongoDatabase mongo, string playerId, CancellationToken ct)
+    {
+        if (!ObjectId.TryParse(playerId, out var id))
+        {
+            return [];
+        }
+
+        try
+        {
+            var doc = await mongo.GetCollection<BsonDocument>("perkpages").Find(new BsonDocument("account_id", id))
+                .Project(new BsonDocument { { "perk_pages", 1 }, { "_id", 0 } }).Limit(1).FirstOrDefaultAsync(ct);
+            return doc?.GetValue("perk_pages", BsonNull.Value) is BsonDocument pages && Lean.Value(pages) is JsonObject json ? json : [];
+        }
+        catch (Exception e) when (e is MongoException or TimeoutException or FormatException)
+        {
+            return [];
+        }
+    }
+
+    // -- The catalog check (2026-11-05, the Squad Fight review) ----------------------------------------------------------
+    //
+    // Every client applies the frozen squads, so one player's skin path or perk slug is loaded by everyone in the match. A
+    // skin must be an enabled SkinData row of the pick's fighter, a perk an enabled MvsPerkHsda row. What is not is dropped,
+    // not refused: the pick keeps its default skin or the game's own perks, and the picks are still saved.
+
+    /// <summary>What a pick may carry: the enabled skins by asset path (to their fighter's slug) and the enabled perk slugs.</summary>
+    public sealed record Catalog(IReadOnlyDictionary<string, string> SkinFighters, IReadOnlySet<string> Perks);
+
+    /// <summary>The enabled SkinData and MvsPerkHsda rows, as <see cref="Catalog"/>.</summary>
+    public static async Task<Catalog> CatalogAsync(IMongoDatabase mongo, CancellationToken ct)
+    {
+        var rows = await mongo.GetCollection<BsonDocument>("dataassets")
+            .Find(new BsonDocument { { "assetType", new BsonDocument("$in", new BsonArray { "SkinData", "MvsPerkHsda" }) }, { "enabled", true } })
+            .Project(new BsonDocument { { "assetType", 1 }, { "slug", 1 }, { "assetPath", 1 }, { "character_slug", 1 } }).ToListAsync(ct);
+        var skins = new Dictionary<string, string>(StringComparer.Ordinal);
+        var perks = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in rows)
+        {
+            if (DataAssets.Str(row, "assetType") == "SkinData")
+            {
+                if (DataAssets.Str(row, "assetPath") is { Length: > 0 } path && DataAssets.Str(row, "character_slug") is { Length: > 0 } fighter)
+                {
+                    skins.TryAdd(path, fighter);
+                }
+            }
+            else if (DataAssets.Str(row, "slug") is { Length: > 0 } perk)
+            {
+                perks.Add(perk);
+            }
+        }
+
+        return new Catalog(skins, perks);
+    }
+
+    /// <summary>
+    /// Drops from <paramref name="skins"/> and <paramref name="perks"/> what the catalog does not have: a skin that is not an
+    /// enabled skin of that fighter (its slug compared ignoring case: skin rows do not always spell it as the fighter's row
+    /// does), and a perk set with any perk that is not an enabled perk (the whole set, so the fighter gets the game's own
+    /// perks rather than part of a set). Returns what was dropped, for the log.
+    /// </summary>
+    public static List<string> KeepKnown(Catalog catalog, Dictionary<string, string> skins, Dictionary<string, List<string>> perks)
+    {
+        var dropped = new List<string>();
+        foreach (var (slug, path) in skins.ToList())
+        {
+            if (!catalog.SkinFighters.TryGetValue(path, out string? fighter) || !string.Equals(fighter, slug, StringComparison.OrdinalIgnoreCase))
+            {
+                skins.Remove(slug);
+                dropped.Add($"skin {slug}={path}");
+            }
+        }
+
+        foreach (var (slug, set) in perks.ToList())
+        {
+            if (set.FirstOrDefault(p => !catalog.Perks.Contains(p)) is { } unknown)
+            {
+                perks.Remove(slug);
+                dropped.Add($"perks of {slug} ({unknown})");
+            }
+        }
+
+        return dropped;
+    }
+
     /// <summary>Whether a picks body asks to lock the squad for the match (<c>"lock": true</c>).</summary>
     public static bool WantsLock(JsonNode? body) => body is JsonObject fields && fields["lock"] is JsonValue v && v.TryGetValue(out bool b) && b;
 
@@ -373,8 +551,8 @@ public static class SquadFight
 
     /// <summary>
     /// At a custom match's launch (CustomLobbyService), in a lobby that runs Squad Fight or Tag Team: who plays it, so the
-    /// squads can be frozen for exactly them. Replaces the lobby's previous match's. Each human's saved picks are cleared
-    /// here too (2026-10-31, Tuggernuts: the pregame "still loaded with remembering the enemies fighters"): every pregame
+    /// squads can be frozen for exactly them. Replaces the lobby's previous match's. Each human's saved picks (and their skins and
+    /// perks) are cleared here too (2026-10-31, Tuggernuts: the pregame "still loaded with remembering the enemies fighters"): every pregame
     /// starts with none, and a client that asks before the other one has cleared its own no longer gets the last match's.
     /// </summary>
     public static async Task RecordMatchAsync(IDatabase redis, string lobbyId, string matchId, int size, IEnumerable<Seat> seats)
@@ -382,7 +560,8 @@ public static class SquadFight
         var seated = seats.ToList();
         foreach (var seat in seated.Where(s => !s.Bot))
         {
-            await redis.KeyDeleteAsync(PicksKey(seat.AccountId));
+            // 2026-11-05: the skins and perks chosen for the picks go with them, so nothing of the last match is left over.
+            await redis.KeyDeleteAsync(new RedisKey[] { PicksKey(seat.AccountId), SkinsKey(seat.AccountId), PerksKey(seat.AccountId) });
         }
 
         await RecordSeatsAsync(redis, lobbyId, matchId, size, seated);
@@ -441,14 +620,15 @@ public static class SquadFight
     /// The player's squad locked for their lobby's match (the first lock starts <see cref="LockWait"/>). False when they
     /// play in no recorded Squad Fight / Tag Team match. A lock after the freeze changes nothing.
     /// </summary>
-    public static async Task<bool> LockAsync(IDatabase redis, string playerId, IReadOnlyList<string> picks, IReadOnlyDictionary<string, string> skins, DateTimeOffset now)
+    public static async Task<bool> LockAsync(IDatabase redis, string playerId, IReadOnlyList<string> picks, IReadOnlyDictionary<string, string> skins, DateTimeOffset now,
+        IReadOnlyDictionary<string, List<string>>? perks = null)
     {
         if (await MatchOfAsync(redis, playerId) is not { } match)
         {
             return false;
         }
 
-        var squad = new JsonObject { ["picks"] = PicksJson(picks), ["skins"] = SkinsJson(skins) };
+        var squad = new JsonObject { ["picks"] = PicksJson(picks), ["skins"] = SkinsJson(skins), ["perks"] = PerksJson(perks ?? new Dictionary<string, List<string>>()) };
         await redis.HashSetAsync(LockKey(match.MatchId), playerId, Js.Stringify(squad));
         await redis.KeyExpireAsync(LockKey(match.MatchId), MatchTtl);
         await redis.StringSetAsync(LockStartKey(match.MatchId), now.ToUnixTimeMilliseconds(), MatchTtl, When.NotExists);
@@ -463,7 +643,8 @@ public static class SquadFight
     /// The player's match's squads as GET /ovs/squad answers them ("match"): null when the player plays in no recorded Squad
     /// Fight / Tag Team match; else <c>{matchId, frozen: false, locked, humans}</c> while waiting, frozen here when due, and
     /// once frozen the one stored copy, the same for every player: <c>{matchId, frozen: true, size, players: [{accountId,
-    /// playerIndex, team, picks: [{slug, assetPath, skin}]}]}</c> (by player index; skin null for the default).
+    /// playerIndex, team, picks: [{slug, assetPath, skin, perks}]}]}</c> (by player index; skin null for the default, perks null
+    /// for the game's own).
     /// </summary>
     public static async Task<JsonObject?> MatchSquadsAsync(IDatabase redis, string playerId, IReadOnlyCollection<Fighter> roster, DateTimeOffset now)
     {
@@ -497,7 +678,7 @@ public static class SquadFight
             var locked = locks.FirstOrDefault(e => e.Name == seat.AccountId);
             squads[seat.AccountId] = !locked.Value.IsNullOrEmpty && ParseSquad(locked.Value.ToString()) is { } squad
                 ? squad
-                : new Squad(await PicksAsync(redis, seat.AccountId), await SkinsAsync(redis, seat.AccountId));
+                : new Squad(await PicksAsync(redis, seat.AccountId), await SkinsAsync(redis, seat.AccountId), await PerksAsync(redis, seat.AccountId));
         }
 
         await redis.StringSetAsync(FrozenKey(match.MatchId), Js.Stringify(Freeze(match.MatchId, match.Size, match.Seats, squads, roster)), MatchTtl, When.NotExists);
@@ -597,7 +778,8 @@ public static class SquadFight
         {
             return JsonNode.Parse(json) is JsonObject o
                 ? new Squad([.. (o["picks"] as JsonArray ?? []).Select(p => p is JsonValue v && v.TryGetValue(out string? s) ? s : null).OfType<string>()],
-                    o["skins"] is JsonObject map ? Skins(map) : new(StringComparer.Ordinal))
+                    o["skins"] is JsonObject map ? Skins(map) : new(StringComparer.Ordinal),
+                    o["perks"] is JsonObject perkMap ? Perks(perkMap) : new(StringComparer.Ordinal))
                 : null;
         }
         catch (JsonException)
@@ -644,6 +826,8 @@ public static class SquadFight
                         ["slug"] = slug,
                         ["assetPath"] = bySlug[slug].AssetPath,
                         ["skin"] = squad.Skins.TryGetValue(slug, out string? skin) ? skin : null,
+                        // 2026-11-05: the pick's perk set (perk slugs), null when none was chosen (the game's own perks then).
+                        ["perks"] = squad.Perks?.TryGetValue(slug, out var perks) == true ? new JsonArray([.. perks.Select(v => (JsonNode?)v)]) : null,
                     })]),
                 };
                 if (seat.Bot)

@@ -97,6 +97,68 @@ public sealed class SquadFightTests
     }
 
     [Fact]
+    // 2026-11-05: each pick's perk set, for the picked fighters only, 1 to 4 perk slugs; refused when not that.
+    public void PerksAreTakenForThePicksOnly()
+    {
+        var body = JsonNode.Parse("""{"picks":["character_Jason"],"perks":{"character_Jason":["perk_gen_boxer","perk_gen_well_rounded"],"character_C030":["perk_a"]}}""");
+        var (perks, error) = SquadFight.ValidatePerks(body, ["character_Jason"]);
+        Assert.Null(error);
+        Assert.Equal(["perk_gen_boxer", "perk_gen_well_rounded"], perks!["character_Jason"]);
+        Assert.Single(perks);
+
+        Assert.Empty(SquadFight.ValidatePerks(JsonNode.Parse("""{"picks":[]}"""), []).Perks!);
+        Assert.Equal("perks must be an object of slug: [perk slug, ...]", SquadFight.ValidatePerks(JsonNode.Parse("""{"perks":["perk_a"]}"""), []).Error);
+        Assert.Equal("perks must be lists of 1 to 4 perk slugs", SquadFight.ValidatePerks(JsonNode.Parse("""{"perks":{"character_Jason":[]}}"""), ["character_Jason"]).Error);
+        Assert.Equal("perks must be lists of 1 to 4 perk slugs",
+            SquadFight.ValidatePerks(JsonNode.Parse("""{"perks":{"character_Jason":["perk_a","perk_b","perk_c","perk_d","perk_e"]}}"""), ["character_Jason"]).Error);
+        Assert.Equal("perks must be perk slugs", SquadFight.ValidatePerks(JsonNode.Parse("""{"perks":{"character_Jason":["boxer"]}}"""), ["character_Jason"]).Error);
+        Assert.Equal("perks must be perk slugs", SquadFight.ValidatePerks(JsonNode.Parse("""{"perks":{"character_Jason":["perk_$bad"]}}"""), ["character_Jason"]).Error);
+    }
+
+    [Fact]
+    // 2026-11-05 (the review): a skin must be an enabled skin of that fighter (slug case aside), a perk set all enabled perks;
+    // the rest is dropped, a set whole.
+    public void OnlyTheCatalogsSkinsAndPerkSetsAreKept()
+    {
+        var catalog = new SquadFight.Catalog(
+            new Dictionary<string, string> { ["/Game/J/S01.S01"] = "character_jason", ["/Game/C/S01.S01"] = "character_C030" },
+            new HashSet<string> { "perk_gen_boxer", "perk_gen_well_rounded" });
+        var skins = new Dictionary<string, string>
+        {
+            ["character_Jason"] = "/Game/J/S01.S01",      // its own, the row's slug in lower case: kept
+            ["character_shaggy"] = "/Game/C/S01.S01",     // another fighter's skin: dropped
+            ["character_C030"] = "/Game/Missing.Missing", // not in the catalog: dropped
+        };
+        var perks = new Dictionary<string, List<string>>
+        {
+            ["character_Jason"] = ["perk_gen_boxer", "perk_gen_well_rounded"],
+            ["character_C030"] = ["perk_gen_boxer", "perk_made_up"],
+        };
+
+        var dropped = SquadFight.KeepKnown(catalog, skins, perks);
+
+        Assert.Equal(["character_Jason"], skins.Keys);
+        Assert.Equal(["character_Jason"], perks.Keys);
+        Assert.Equal(["skin character_shaggy=/Game/C/S01.S01", "skin character_C030=/Game/Missing.Missing", "perks of character_C030 (perk_made_up)"], dropped);
+    }
+
+    [Fact]
+    // 2026-11-05: a pick's chosen perks are frozen with it; a pick without a choice has null (the game's own perks).
+    public void TheFrozenSquadsCarryEachPicksPerks()
+    {
+        var seats = new[] { new SquadFight.Seat("pc", 0, 0) };
+        var squads = new Dictionary<string, SquadFight.Squad>
+        {
+            ["pc"] = new(["character_C030", "character_Jason"], [], new() { ["character_Jason"] = ["perk_gen_boxer", "perk_gen_well_rounded"] }),
+        };
+
+        var picks = SquadFight.Freeze("m1", 2, seats, squads, s_roster)["players"]![0]!["picks"]!.AsArray();
+
+        Assert.Null(picks[0]!["perks"]);
+        Assert.Equal("""["perk_gen_boxer","perk_gen_well_rounded"]""", picks[1]!["perks"]!.ToJsonString());
+    }
+
+    [Fact]
     // Frozen when every human locked, or 5 s after the first lock; not before.
     public void TheSquadsFreezeWhenAllLockedOrAfterTheWait()
     {
@@ -121,7 +183,7 @@ public sealed class SquadFightTests
         var frozen = SquadFight.Freeze("m1", 2, seats, squads, s_roster);
 
         Assert.Equal("""
-            {"matchId":"m1","frozen":true,"size":2,"players":[{"accountId":"pc","playerIndex":0,"team":0,"picks":[{"slug":"character_C030","assetPath":"/MvsSeason03/Character/C030/character_C030.character_C030","skin":null},{"slug":"character_Jason","assetPath":"/Game/Character/Jason/character_Jason.character_Jason","skin":"/Game/J/S01.S01"}]},{"accountId":"deck","playerIndex":1,"team":1,"picks":[{"slug":"character_shaggy","assetPath":"/Game/Panda_Main/Characters/Shaggy/character_shaggy.character_shaggy","skin":null},{"slug":"character_C030","assetPath":"/MvsSeason03/Character/C030/character_C030.character_C030","skin":null}]}]}
+            {"matchId":"m1","frozen":true,"size":2,"players":[{"accountId":"pc","playerIndex":0,"team":0,"picks":[{"slug":"character_C030","assetPath":"/MvsSeason03/Character/C030/character_C030.character_C030","skin":null,"perks":null},{"slug":"character_Jason","assetPath":"/Game/Character/Jason/character_Jason.character_Jason","skin":"/Game/J/S01.S01","perks":null}]},{"accountId":"deck","playerIndex":1,"team":1,"picks":[{"slug":"character_shaggy","assetPath":"/Game/Panda_Main/Characters/Shaggy/character_shaggy.character_shaggy","skin":null,"perks":null},{"slug":"character_C030","assetPath":"/MvsSeason03/Character/C030/character_C030.character_C030","skin":null,"perks":null}]}]}
             """.Trim(), frozen.ToJsonString());
     }
 

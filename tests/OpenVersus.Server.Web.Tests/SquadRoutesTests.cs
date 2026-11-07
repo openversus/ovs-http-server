@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Hosting;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using OpenVersus.Server.Core.Access;
+using OpenVersus.Server.Core.CustomLobbies;
 using OpenVersus.Server.TestSupport;
 using StackExchange.Redis;
 
@@ -76,6 +77,11 @@ public sealed class SquadRoutesTests : IAsyncLifetime
             Asset("CharacterData", "character_C022", "/Character_C022/Character/Character_C022.Character_C022"),
             Asset("CharacterData", "character_velma", "/Game/Panda_Main/Characters/Velma/Character_Velma.character_Velma", enabled: false),
             Asset("SkinData", "skin_shaggy_default", "/Game/Panda_Main/Characters/Shaggy/Skins/S01.S01"),
+            // 2026-11-05, the catalog check: a skin of Jason's (its row spells the slug in lower case), a disabled one, and perks.
+            Asset("SkinData", "skin_jason_default", "/Game/Character/Jason/Skins/S01.S01").Add("character_slug", "character_jason"),
+            Asset("SkinData", "skin_jason_off", "/Game/Character/Jason/Skins/S02.S02", enabled: false).Add("character_slug", "character_Jason"),
+            Asset("MvsPerkHsda", "perk_gen_boxer", "/Game/Perks/Boxer.Boxer_C"),
+            Asset("MvsPerkHsda", "perk_gen_well_rounded", "/Game/Perks/WellRounded.WellRounded_C"),
         ]);
         await Redis.HashSetAsync($"connections:{_player}", [new HashEntry("id", _player)]);
         _factory = new Factory();
@@ -154,7 +160,8 @@ public sealed class SquadRoutesTests : IAsyncLifetime
         var (status, body) = await GetAsync(Client());
 
         Assert.Equal(HttpStatusCode.OK, status);
-        Assert.Equal(["active", "size", "roster", "picks", "team", "others", "match"], body.AsObject().Select(p => p.Key));
+        Assert.Equal(["active", "size", "roster", "picks", "team", "others", "match", "perkPages"], body.AsObject().Select(p => p.Key));
+        Assert.Equal("{}", body["perkPages"]!.ToJsonString()); // 2026-11-05: no saved perk pages yet
         Assert.Null(body["match"]);
         Assert.Equal((false, 3), ((bool?)body["active"], (int?)body["size"]));
         // By slug, ignoring case; slugs and paths as stored.
@@ -220,6 +227,47 @@ public sealed class SquadRoutesTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Empty(body["picks"]!.AsArray());
         Assert.Empty((await GetAsync(client)).Body["picks"]!.AsArray());
+    }
+
+    [SkippableFact]
+    // 2026-11-05 (the Squad Fight review): every client loads the frozen skins and perks, so only the catalog's are kept; the
+    // rest is dropped and the picks still saved.
+    public async Task OnlyTheCatalogsSkinsAndPerksAreKept()
+    {
+        Skip.IfNot(Configured, "set OVS_TEST_REDIS and OVS_TEST_MONGO to run");
+        var client = Client();
+
+        var (status, body) = await PostAsync(client, """
+            {"picks":["character_Jason","character_C030","character_shaggy"],
+             "skins":{"character_Jason":"/Game/Character/Jason/Skins/S01.S01","character_C030":"/Game/Character/Jason/Skins/S01.S01","character_shaggy":"/Game/Nope.Nope"},
+             "perks":{"character_Jason":["perk_gen_boxer","perk_gen_well_rounded"],"character_C030":["perk_gen_boxer","perk_made_up"]}}
+            """);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(["character_Jason", "character_C030", "character_shaggy"], Strings(body["picks"]));
+        Assert.Equal("""{"character_Jason":"/Game/Character/Jason/Skins/S01.S01"}""", (string?)await Redis.StringGetAsync($"squad_skins:{_player}"));
+        Assert.Equal("""{"character_Jason":["perk_gen_boxer","perk_gen_well_rounded"]}""", (string?)await Redis.StringGetAsync($"squad_perks:{_player}"));
+
+        // A disabled skin is not the catalog's either.
+        (status, _) = await PostAsync(client, """{"picks":["character_Jason"],"skins":{"character_Jason":"/Game/Character/Jason/Skins/S02.S02"}}""");
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("{}", (string?)await Redis.StringGetAsync($"squad_skins:{_player}"));
+    }
+
+    [SkippableFact]
+    // 2026-11-05: a match's launch clears each human's picks and the skins and perks chosen for them; a bot's seat clears nothing.
+    public async Task AMatchsLaunchClearsThePicksSkinsAndPerks()
+    {
+        Skip.IfNot(Configured, "set OVS_TEST_REDIS and OVS_TEST_MONGO to run");
+        var client = Client();
+        await PostAsync(client, """{"picks":["character_Jason"],"skins":{"character_Jason":"/Game/Character/Jason/Skins/S01.S01"},"perks":{"character_Jason":["perk_gen_boxer"]}}""");
+        Assert.True(await Redis.KeyExistsAsync($"squad_perks:{_player}"));
+
+        await SquadFight.RecordMatchAsync(Redis, "lobby1", "match1", 3, [new SquadFight.Seat(_player, 0, 0), new SquadFight.Seat("bot1", 1, 1, Bot: true)]);
+
+        Assert.False(await Redis.KeyExistsAsync($"squad_picks:{_player}"));
+        Assert.False(await Redis.KeyExistsAsync($"squad_skins:{_player}"));
+        Assert.False(await Redis.KeyExistsAsync($"squad_perks:{_player}"));
     }
 
     [SkippableTheory]

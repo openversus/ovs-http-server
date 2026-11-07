@@ -18,6 +18,8 @@ namespace OpenVersus.Server.Web.Endpoints.OpenVersus.Client;
 /// a Squad Fight match's bots come there too, with their squads, "bot": true and their "playerIndex" (round 7).
 /// "match" (2026-10-30, online Squad Fight / Tag Team): the squads frozen for the match the player plays, the same copy for
 /// every player of it (<see cref="SquadFight.MatchSquadsAsync"/>); null outside a recorded Squad Fight / Tag Team match.
+/// "perkPages" (2026-11-05): the player's saved custom perk pages, {character: {"0": {DisplayName, Description, Perks}}}, as
+/// perks_get_all_pages gives them ({} when none), for the pregame's per-fighter perk sets.
 /// The roster comes whether or not the mode is on, so the client can draw the grid; picks are [] until the player saves
 /// some (POST /ovs/squad/picks). The player is found as /ovs/notifications finds them (<see cref="ClientPlayer"/>); 401
 /// {error: "not_connected"} when nothing does, 500 {error: "internal_error"} when a store fails. C# only, no TS route.
@@ -63,6 +65,8 @@ public sealed class GetOvsSquad : EndpointWithoutRequest
                 ["team"] = team,
                 ["others"] = SquadFight.OthersJson(others),
                 ["match"] = match,
+                // 2026-11-05: the player's custom perk pages by character, for the pregame's per-fighter perk sets.
+                ["perkPages"] = await SquadFight.PerkPagesAsync(mongo, player.Id, ct),
             }, StatusCodes.Status200OK, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)

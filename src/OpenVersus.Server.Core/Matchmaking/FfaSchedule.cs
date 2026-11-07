@@ -22,7 +22,8 @@ namespace OpenVersus.Server.Core.Matchmaking;
 public sealed class FfaSettings
 {
     [Description("On: the public FFA queue is open only on Ffa:Days, US Eastern (FFA_WEEKEND_ONLY, the name it had while those were the weekend). Outside them an FFA request is refused and the matchmaker cancels every queued FFA ticket; Testing Grounds takes those days. Off: always open.")]
-    public bool WeekendOnly { get; set; } = true;
+    // Off since 2026-11-06 (Tuggernuts: Testing Grounds gone, "FFA back" all week).
+    public bool WeekendOnly { get; set; }
 
     [Description("The days the FFA queue is open while Ffa:WeekendOnly is on, each 00:00 to 24:00 US Eastern, comma-separated (Mon, Tuesday, ...; any case). Testing Grounds has the others. Default Tue,Thu,Sat. None that parses: FFA is never open.")]
     public string Days { get; set; } = "Tue,Thu,Sat";

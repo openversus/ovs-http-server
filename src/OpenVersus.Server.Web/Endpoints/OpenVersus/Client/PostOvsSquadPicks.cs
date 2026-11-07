@@ -17,9 +17,11 @@ namespace OpenVersus.Server.Web.Endpoints.OpenVersus.Client;
 /// 500 {error: "internal_error"} when a store fails. Saving does not need the mode to be on. C# only, no TS route.
 /// 2026-10-30 (online Squad Fight / Tag Team): optional "skins" {slug: SkinData asset path} for the picks, saved with them;
 /// optional "lock": true as the player's pregame ends locks the squad for their match (<see cref="SquadFight.LockAsync"/>),
-/// answered with "locked" and "match" (the match's squads as GET /ovs/squad gives them).
+/// answered with "locked" and "match" (the match's squads as GET /ovs/squad gives them). 2026-11-05: optional "perks" {slug:
+/// [perk slug, ...]} (each pick's chosen perk set, 1 to 4 perk slugs), saved and locked with them like the skins.
+/// A skin or perk set the catalog does not have is dropped (<see cref="SquadFight.KeepKnown"/>); the picks are still saved.
 /// <para>
-/// Redis, written: squad_picks:{player} (JSON array; EX 2 hours). Mongo, read: dataassets (the roster).
+/// Redis, written: squad_picks:{player} (JSON array; EX 2 hours). Mongo, read: dataassets (the roster, the skins and perks).
 /// </para>
 /// </summary>
 public sealed class PostOvsSquadPicks : EndpointWithoutRequest
@@ -70,20 +72,36 @@ public sealed class PostOvsSquadPicks : EndpointWithoutRequest
                 return;
             }
 
+            var (perks, perkError) = SquadFight.ValidatePerks(body, picks);
+            if (perks is null)
+            {
+                await JsonAsync(new JsonObject { ["error"] = perkError }, StatusCodes.Status400BadRequest, ct);
+                return;
+            }
+
+            // 2026-11-05: every client loads the frozen skins and perks, so only the catalog's are kept (the rest dropped, not refused).
+            var dropped = SquadFight.KeepKnown(await SquadFight.CatalogAsync(mongo, ct), skins, perks);
+            if (dropped.Count > 0)
+            {
+                Logger.LogWarning("Squad Fight picks of {Player}: dropped what the catalog does not have: {Dropped}", player.Id, string.Join("; ", dropped));
+            }
+
             var redis = Resolve<IConnectionMultiplexer>().GetDatabase();
             await SquadFight.SavePicksAsync(redis, player.Id, picks);
             await SquadFight.SaveSkinsAsync(redis, player.Id, skins);
+            await SquadFight.SavePerksAsync(redis, player.Id, perks);
             var answer = new JsonObject { ["picks"] = SquadFight.PicksJson(picks) };
             if (SquadFight.WantsLock(body))
             {
                 // The pregame is over for this player: their squad locked for the match, and the match's squads as they stand.
-                bool locked = await SquadFight.LockAsync(redis, player.Id, picks, skins, DateTimeOffset.UtcNow);
+                bool locked = await SquadFight.LockAsync(redis, player.Id, picks, skins, DateTimeOffset.UtcNow, perks);
                 answer["locked"] = locked;
                 answer["match"] = locked ? await SquadFight.MatchSquadsAsync(redis, player.Id, roster, DateTimeOffset.UtcNow) : null;
             }
 
-            Logger.LogInformation("Squad Fight picks of {Player} saved{Lock}: [{Picks}] skins [{Skins}] via={Source}", player.Id,
-                answer["locked"] is null ? "" : $" and locked ({answer["locked"]})", string.Join(", ", picks), string.Join(", ", skins.Select(s => $"{s.Key}={s.Value}")), player.Source);
+            Logger.LogInformation("Squad Fight picks of {Player} saved{Lock}: [{Picks}] skins [{Skins}] perks [{Perks}] via={Source}", player.Id,
+                answer["locked"] is null ? "" : $" and locked ({answer["locked"]})", string.Join(", ", picks), string.Join(", ", skins.Select(s => $"{s.Key}={s.Value}")),
+                string.Join(", ", perks.Select(s => $"{s.Key}=[{string.Join(" ", s.Value)}]")), player.Source);
             await JsonAsync(answer, StatusCodes.Status200OK, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)

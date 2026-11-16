@@ -12,8 +12,9 @@ namespace OpenVersus.Server.Core.Matchmaking;
 //           with Modes:NormalMutators (Shield HP).
 //   Ranked  the game's Ranked 1v1 and 2v2 (ranked-1v1-retail, ranked-2v2-retail): the rated lists (1v1, 2v2: their ranked
 //           sets, ratings and leaderboards as before), with what Testing Grounds ran: Modes:Ranked1v1Mutators (Beta Speed,
-//           Shield HP) and Modes:Ranked2v2Mutators (those, Individual Stocks and Friendly Fire; parties of two welcome), each
-//           fighter Modes:Ranked2v2Lives lives in 2v2 while it has Individual Stocks.
+//           Shield HP) and Modes:Ranked2v2Mutators (the same; parties of two welcome). Tuggernuts, 2026-11-13: "2v2 ranked is
+//           not going to have individual stocks or friendly fire", so it keeps 2v2's 4 shared ringouts. Modes:Ranked2v2Lives
+//           still applies if Individual Stocks is put back in its list.
 // The matchmaker puts a list's mutators in its matches' worldBuffs (the rollback registry's tick rate and every client's
 // speed read them); with Beta Speed a client that runs another speed is refused from the queue (MatchmakingRequestService),
 // as it was from Testing Grounds. A mutator that lives in a pak needs every player to have it: the release's paks
@@ -28,8 +29,8 @@ public sealed class ModeRulesSettings
     [Description("The OVS mutators every ranked 1v1 match runs, comma-separated. Default ovs_beta_speed,ovs_shield_hp, as 1v1 Testing Grounds ran. ovs_beta_speed also sets the match's rollback tick rate, and a client that runs another speed is refused until it restarts.")]
     public string Ranked1v1Mutators { get; set; } = "ovs_beta_speed,ovs_shield_hp";
 
-    [Description("The OVS mutators every ranked 2v2 match runs, comma-separated. Default ovs_beta_speed,ovs_shield_hp,ovs_2v2_individual_stocks,ovs_friendly_fire, as 2v2 Testing Grounds ran.")]
-    public string Ranked2v2Mutators { get; set; } = "ovs_beta_speed,ovs_shield_hp,ovs_2v2_individual_stocks,ovs_friendly_fire";
+    [Description("The OVS mutators every ranked 2v2 match runs, comma-separated. Default ovs_beta_speed,ovs_shield_hp, as ranked 1v1 (no Individual Stocks or Friendly Fire: 2v2's 4 shared ringouts).")]
+    public string Ranked2v2Mutators { get; set; } = "ovs_beta_speed,ovs_shield_hp";
 
     [Description("The lives each fighter has in a ranked 2v2 match while its mutators include Individual Stocks (ovs_2v2_individual_stocks): the match is played to twice this many ringouts. Without Individual Stocks it keeps 2v2's 4 shared ringouts.")]
     [Range(1, 49)]

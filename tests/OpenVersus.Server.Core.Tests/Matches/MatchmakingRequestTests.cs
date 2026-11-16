@@ -159,7 +159,7 @@ public sealed class MatchmakingRequestTests : IAsyncLifetime
 
         collection.Configure<TwosdaySettings>(o => o.Enabled = twosday);
         // Testing Grounds on for these tests (off by default since 2026-11-06: ranked plays its rules, ModeRules.cs).
-        collection.AddSingleton<IOptionsMonitor<TestingGroundsSettings>>(new TestOptions<TestingGroundsSettings>(testingGrounds ?? new TestingGroundsSettings { Enabled = true }));
+        collection.AddSingleton<IOptionsMonitor<TestingGroundsSettings>>(new TestOptions<TestingGroundsSettings>(testingGrounds ?? new TestingGroundsSettings { OneVsOneEnabled = true, BesideFfa = false, Enabled = true }));
         // What the services read FFA's schedule from (Testing Grounds' schedule): FFA on its days, as these tests were written.
         collection.AddSingleton<IOptionsMonitor<FfaSettings>>(new TestOptions<FfaSettings>(new FfaSettings { WeekendOnly = true }));
         // The regular queues without mutators unless a test gives them (ModeRules.cs: ranked's Beta Speed refuses a request
@@ -440,7 +440,7 @@ public sealed class MatchmakingRequestTests : IAsyncLifetime
         Assert.Equal(TestingGrounds.TwoVsTwo.List, (string?)Js.Parse(await QueuedAsync())!["matchType"]);
 
         // 2v2 Testing Grounds off: a 1v1 Testing Grounds search stays 1v1.
-        answer = (await Service(ffa: new FfaSettings { WeekendOnly = true }, time: tuesdayEvening, twosday: true, testingGrounds: new TestingGroundsSettings { Enabled = true, TwoVsTwoEnabled = false })
+        answer = (await Service(ffa: new FfaSettings { WeekendOnly = true }, time: tuesdayEvening, twosday: true, testingGrounds: new TestingGroundsSettings { OneVsOneEnabled = true, BesideFfa = false, Enabled = true, TwoVsTwoEnabled = false })
             .RequestAsync(TestingGrounds.Criteria, testingGrounds, CancellationToken.None))!;
         await answer.After!();
         Assert.Equal(TestingGrounds.OneVsOne.List, (string?)Js.Parse(await QueuedAsync())!["matchType"]);
@@ -522,7 +522,7 @@ public sealed class MatchmakingRequestTests : IAsyncLifetime
         }
 
         var wednesday = new Clock(DateTimeOffset.Parse("2026-10-07T18:00:00Z"));
-        var service = Service(ffa: new FfaSettings { WeekendOnly = true }, time: wednesday, testingGrounds: new TestingGroundsSettings { Enabled = true, SplitParties = true }, party: true);
+        var service = Service(ffa: new FfaSettings { WeekendOnly = true }, time: wednesday, testingGrounds: new TestingGroundsSettings { OneVsOneEnabled = true, BesideFfa = false, Enabled = true, SplitParties = true }, party: true);
         var answer = (await service.RequestAsync("EVT_4_Player_2-retail", Asking(Me) with { BetaSpeed = "110" }, CancellationToken.None))!;
         Assert.Equal("EVT_4_Player_2-retail", (string?)answer.Body["criteria_slug"]);
         Assert.Equal([Me], answer.Body["players"]!.AsObject().Select(p => p.Key));
@@ -1051,7 +1051,7 @@ public sealed class MatchmakingRequestTests : IAsyncLifetime
     // request goes on to the queue, the first thing that needs it.
     public async Task ATestingGroundsRequestMustRunTheServersBetaSpeed(string? reported, bool accepted)
     {
-        var service = Service(withRedis: false, testingGrounds: new TestingGroundsSettings { Enabled = true, AlwaysOpen = true }, betaSpeed: new BetaSpeedSettings { Percent = 120 });
+        var service = Service(withRedis: false, testingGrounds: new TestingGroundsSettings { OneVsOneEnabled = true, BesideFfa = false, Enabled = true, AlwaysOpen = true }, betaSpeed: new BetaSpeedSettings { Percent = 120 });
         var request = Asking(Me) with { BetaSpeed = reported };
 
         if (accepted)

@@ -313,7 +313,7 @@ internal sealed class MatchmakingRequestService(IServiceProvider services, IClie
         if (!await Matchmaking.TestingGrounds.IsOpenAsync(services, time.GetUtcNow(), testingGrounds))
         {
             log.LogInformation("Rejected {Queue} matchmaking for {Player}: the queue is closed (its days, Twosday, or TestingGrounds:Enabled off)", testingGrounds.ListedMode, me);
-            return new MatchmakingAnswer(200, Matchmaking.TestingGrounds.ClosedFailure(testingGrounds, ffa.CurrentValue), () => DisconnectForClosedQueueAsync(me));
+            return new MatchmakingAnswer(200, Matchmaking.TestingGrounds.ClosedFailure(testingGrounds, ffa.CurrentValue, Matchmaking.TestingGrounds.Of(services)), () => DisconnectForClosedQueueAsync(me));
         }
 
         if (Matchmaking.TestingGrounds.WrongBetaSpeed(Matchmaking.TestingGrounds.Of(services), testingGrounds, BetaSpeed.Of(services), request.BetaSpeed))

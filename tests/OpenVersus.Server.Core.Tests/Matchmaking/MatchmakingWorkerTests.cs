@@ -75,7 +75,7 @@ public sealed class MatchmakingWorkerTests : IAsyncLifetime
     private MatchmakingWorker Worker(Ports? ports = null, bool p2p = false, FfaSettings? ffa = null, TimeProvider? time = null, MatchmakingPopulationSettings? population = null,
         TestingGroundsSettings? testingGrounds = null, ModeRulesSettings? modes = null) => new(new ServiceCollection().AddSingleton<IConnectionMultiplexer>(_redis!)
             .Configure<TwosdaySettings>(o => o.Enabled = false)
-            .AddSingleton<Microsoft.Extensions.Options.IOptionsMonitor<TestingGroundsSettings>>(new TestOptions<TestingGroundsSettings>(testingGrounds ?? new TestingGroundsSettings { Enabled = true }))
+            .AddSingleton<Microsoft.Extensions.Options.IOptionsMonitor<TestingGroundsSettings>>(new TestOptions<TestingGroundsSettings>(testingGrounds ?? new TestingGroundsSettings { OneVsOneEnabled = true, BesideFfa = false, Enabled = true }))
             // The regular queues without mutators unless a test gives them (ModeRules.cs).
             .AddSingleton<Microsoft.Extensions.Options.IOptionsMonitor<ModeRulesSettings>>(new TestOptions<ModeRulesSettings>(modes ?? new ModeRulesSettings
             {
@@ -448,7 +448,7 @@ public sealed class MatchmakingWorkerTests : IAsyncLifetime
         await QueueAsync(TestingGrounds.TwoVsTwo.List, [4], age: 2);
         await QueueAsync(TestingGrounds.OneVsOne.List, [5], age: 2);
         await QueueAsync(TestingGrounds.OneVsOne.List, [6], age: 1);
-        await Worker(testingGrounds: new TestingGroundsSettings { Enabled = true, AlwaysOpen = true }).TickAsync(Db);
+        await Worker(testingGrounds: new TestingGroundsSettings { OneVsOneEnabled = true, BesideFfa = false, Enabled = true, AlwaysOpen = true }).TickAsync(Db);
 
         var matches = await MatchesAsync();
         Assert.Equal(2, matches.Count);
@@ -481,8 +481,8 @@ public sealed class MatchmakingWorkerTests : IAsyncLifetime
 
     [Fact]
     // The regular queues (ModeRules.cs, 2026-11-06): ranked 1v1 and 2v2, rated (a ranked set, not a password match), run
-    // the Testing Grounds rules, 2v2 played to twice Ranked2v2Lives ringouts (Individual Stocks); normal (the Casual lists),
-    // never rated, runs Shield HP only.
+    // Beta Speed and Shield HP, 2v2 with its own 4 shared ringouts (no Individual Stocks or Friendly Fire, 2026-11-13);
+    // normal (the Casual lists), never rated, runs Shield HP only.
     public async Task TheRegularQueuesRunTheirModesMutators()
     {
         if (_redis is null)
@@ -502,7 +502,7 @@ public sealed class MatchmakingWorkerTests : IAsyncLifetime
         var matches = await MatchesAsync();
         foreach (var (list, rated, buffs, ringouts) in new[]
         {
-            ("2v2", true, new[] { "ovs_beta_speed", "ovs_shield_hp", "ovs_2v2_individual_stocks", "ovs_friendly_fire" }, (int?)12),
+            ("2v2", true, new[] { "ovs_beta_speed", "ovs_shield_hp" }, (int?)null),
             ("1v1", true, new[] { "ovs_beta_speed", "ovs_shield_hp" }, null),
             (MatchmakingWorker.Casual1v1, false, new[] { "ovs_shield_hp" }, null),
         })

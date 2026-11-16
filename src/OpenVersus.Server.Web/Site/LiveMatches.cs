@@ -198,8 +198,9 @@ public sealed class LiveMatches(IServiceProvider services, IOpsService ops, IOpt
             twosday = Twosday.IsActive(services, now);
             var schedule = await TestingGrounds.ScheduleAsync(services, now);
             (testingGroundsOpen, testingGrounds2v2Open) = (schedule.OneVsOne, schedule.TwoVsTwo);
-            // FFA's tile gives way to 2v2 Testing Grounds while both are open (TestingGrounds.AlwaysOpen): as the menu shows them.
-            ffaOpen = await FfaSchedule.IsOpenAsync(services, now, ffa.CurrentValue) && !testingGrounds2v2Open;
+            // FFA as the menu shows it: its tile in the schedule (it gives way to 2v2 Testing Grounds on 2v2's days; beside it, as
+            // Friendly Fire since 2026-11-13, both show) while its queue is open.
+            ffaOpen = await FfaSchedule.IsOpenAsync(services, now, ffa.CurrentValue) && schedule.FfaTile;
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {

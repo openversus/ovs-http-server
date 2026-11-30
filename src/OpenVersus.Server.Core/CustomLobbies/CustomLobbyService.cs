@@ -958,6 +958,11 @@ internal sealed class CustomLobbyService(IServiceProvider services, IMatchLaunch
                     ? new SquadFight.Seat(p.PlayerId, p.PlayerIndex, p.TeamIndex, Bot: true, Character: f.Character, Skin: f.Skin)
                     : new SquadFight.Seat(p.PlayerId, p.PlayerIndex, p.TeamIndex, Bot: p.IsBot)));
         }
+        else
+        {
+            // Any other match: the lobby's last Squad Fight / Tag Team match is over, so GET /ovs/squad no longer answers its squads.
+            await SquadFight.ForgetMatchAsync(redis, lobbyId);
+        }
 
         log.LogInformation("Custom match {Match} started from lobby {Lobby} on map {Map} with {Count} players", launched.MatchId, lobbyId, map, all.Count);
         return true;

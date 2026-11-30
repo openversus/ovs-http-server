@@ -710,6 +710,50 @@ internal sealed class RankedSets(IServiceProvider services, IMatchLauncher launc
 
     // ── The next game ──────────────────────────────────────────────────────────────────────────────────────────────
 
+    /// <summary>The notification fields that set a game's rules: its mutators (and with Beta Speed its tick rate), its ringouts, its config override.</summary>
+    private static readonly string[] s_ruleFields = ["worldBuffs", "customNumRingouts", "gameplayConfigOverride"];
+
+    /// <summary>Game 1's rules, kept in the set (its "rules") for the set's next games: the rule fields its notification has.</summary>
+    internal static JsonObject GameRules(JsonObject notification)
+    {
+        var rules = new JsonObject();
+        foreach (string field in s_ruleFields)
+        {
+            if (notification[field] is { } value)
+            {
+                rules[field] = value.DeepClone();
+            }
+        }
+
+        return rules;
+    }
+
+    /// <summary>
+    /// Gives a set's next game game 1's rules: the set's "rules", or for a set written without them (before they were kept)
+    /// the rated list's own mode rules, as the matchmaker gives game 1 (ModeRules: ranked's Beta Speed and Shield HP).
+    /// </summary>
+    internal static void ApplyGameRules(JsonObject notification, JsonObject set, ModeRulesSettings modes, string mode)
+    {
+        if (set["rules"] is JsonObject rules)
+        {
+            foreach (var (field, value) in rules)
+            {
+                notification[field] = value?.DeepClone();
+            }
+
+            return;
+        }
+
+        if (ModeRules.MutatorsOf(modes, mode) is { Length: > 0 })
+        {
+            notification["worldBuffs"] = ModeRules.WorldBuffs(modes, mode);
+            if (ModeRules.RingoutsOf(modes, mode) is { } ringouts)
+            {
+                notification["customNumRingouts"] = ringouts;
+            }
+        }
+    }
+
     private async Task NextGameAsync(IDatabase redis, string setId, JsonObject set, List<string> all)
     {
         string mode = Text(set["mode"]) ?? "";
@@ -758,6 +802,7 @@ internal sealed class RankedSets(IServiceProvider services, IMatchLauncher launc
             ["mode"] = set["mode"]?.DeepClone(),
             ["rollbackPort"] = port,
         };
+        ApplyGameRules(notification, set, ModeRules.Of(services), mode);
         bool p2p = await P2P.MarkAsync(redis, notification, rollback.CurrentValue.P2P, log);
         if (!p2p)
         {

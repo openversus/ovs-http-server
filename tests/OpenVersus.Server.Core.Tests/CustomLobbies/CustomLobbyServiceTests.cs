@@ -398,6 +398,31 @@ public sealed class CustomLobbyServiceTests : IAsyncLifetime
         Assert.Equal(ringouts, launcher.Launched!.NotificationFields!["customNumRingouts"]!.GetValue<int>());
     }
 
+    [Fact]
+    // A Squad Fight match records its seats for GET /ovs/squad; the lobby's next match without it drops them, so its players
+    // are told no squads rather than the last match's.
+    public async Task ALobbysNextMatchWithoutSquadFightDropsTheLastSquadMatch()
+    {
+        if (_redis is null)
+        {
+            return;
+        }
+
+        await SeedAsync("Solos", (0, Leader, Player(Leader, "2026-10-01T10:00:00.000Z")), (1, Guest, Player(Guest, "2026-10-01T10:00:01.000Z")));
+        var lobby = await StoredAsync();
+        lobby["WorldBuffs"] = new JsonArray(SquadFight.Mutator);
+        await Db.StringSetAsync($"custom_lobby_ssc:{Lobby}", Js.Stringify(lobby), TimeSpan.FromMinutes(5));
+        await Service(new Launcher()).AnswerAsync("start_custom_match", Asking(Leader, new JsonObject { ["LobbyId"] = Lobby }));
+        Assert.True(await Db.KeyExistsAsync(SquadFight.MatchKey(Lobby)));
+
+        lobby = await StoredAsync();
+        lobby["WorldBuffs"] = new JsonArray();
+        await Db.StringSetAsync($"custom_lobby_ssc:{Lobby}", Js.Stringify(lobby), TimeSpan.FromMinutes(5));
+        await Service(new Launcher()).AnswerAsync("start_custom_match", Asking(Leader, new JsonObject { ["LobbyId"] = Lobby }));
+
+        Assert.False(await Db.KeyExistsAsync(SquadFight.MatchKey(Lobby)));
+    }
+
     [Theory]
     // Spectators in the lobby's order: 8888, 8889 (Numbered, as the TS server); with All8888 both 8888, the index every game
     // sends as a spectator.

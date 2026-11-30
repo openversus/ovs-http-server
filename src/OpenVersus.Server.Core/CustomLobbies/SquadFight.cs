@@ -580,6 +580,12 @@ public static class SquadFight
         await RecordSeatsAsync(redis, lobbyId, matchId, size, seated);
     }
 
+    /// <summary>
+    /// At a custom match's launch without Squad Fight or Tag Team: the lobby's recorded match is dropped, so a player of the
+    /// new match is told no squads (match null) rather than the last Squad Fight / Tag Team match's.
+    /// </summary>
+    public static Task ForgetMatchAsync(IDatabase redis, string lobbyId) => redis.KeyDeleteAsync(MatchKey(lobbyId));
+
     private static Task RecordSeatsAsync(IDatabase redis, string lobbyId, string matchId, int size, IEnumerable<Seat> seats) =>
         redis.StringSetAsync(MatchKey(lobbyId), Js.Stringify(new JsonObject
         {

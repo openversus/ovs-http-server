@@ -671,6 +671,8 @@ internal sealed class MatchmakingWorker(IServiceProvider services, IMatchLaunche
                 ["gamesPlayed"] = 0,
                 ["scores"] = new JsonArray(0, 0),
                 ["checkins"] = new JsonArray(),
+                // Game 1's rules (its mutators and ringouts), so games 2 and 3 play the same ones (RankedSets.NextGameAsync).
+                ["rules"] = Matches.RankedSets.GameRules(notification),
             }), s_setTtl);
             foreach (var id in ids)
             {

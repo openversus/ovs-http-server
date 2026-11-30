@@ -513,6 +513,13 @@ public sealed class MatchmakingWorkerTests : IAsyncLifetime
             Assert.Equal(buffs, notification["worldBuffs"]!.AsArray().Select(b => b!.GetValue<string>()));
             Assert.Equal(ringouts, (int?)notification["customNumRingouts"]);
             Assert.Equal((rated, !rated), (await Db.KeyExistsAsync($"ranked_set:{matchId}"), match["isPasswordMatch"] is not null));
+            if (rated)
+            {
+                // The set keeps game 1's rules for its next games (RankedSets.NextGameAsync).
+                var set = JsonNode.Parse((await Db.StringGetAsync($"ranked_set:{matchId}")).ToString())!;
+                Assert.Equal(buffs, set["rules"]!["worldBuffs"]!.AsArray().Select(b => b!.GetValue<string>()));
+                Assert.Equal(ringouts, (int?)set["rules"]!["customNumRingouts"]);
+            }
         }
     }
 

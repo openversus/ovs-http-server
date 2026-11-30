@@ -28,6 +28,19 @@ public static class SquadFight
     /// <summary>The mutator (a custom lobby world buff) that turns the mode on.</summary>
     public const string Mutator = "ovs_squad_fight";
 
+    /// <summary>
+    /// The team style the lobby's Team Layout entry "Squad Fight" asks for (the game's ETeamStyleMC::Other, which its own Team
+    /// Layout list never sends): a 1v1 lobby with <see cref="Mutator"/> on (Tuggernuts, 2026-11-17).
+    /// </summary>
+    public const string TeamStyle = "Other";
+
+    /// <summary>
+    /// The invite target the lobby's Team Layout entry "Tag Team" sends ("ovs:mode:tag_team"; Tuggernuts, 2026-11-20: Tag Team in
+    /// Team Layout too): the game's ChangeTeamStyle only carries its own team styles (COUNT arrived as Other), and an invite is
+    /// the one lobby request with free text. A 1v1 lobby with <see cref="TagMutator"/> on; nobody is invited.
+    /// </summary>
+    public const string ModeInvitePrefix = "ovs:mode:";
+
     /// <summary>The mutator that turns Tag Team on: the same picker, <see cref="TagSize"/> fighters.</summary>
     public const string TagMutator = "ovs_tag_team";
 

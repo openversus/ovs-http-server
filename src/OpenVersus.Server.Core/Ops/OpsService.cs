@@ -301,6 +301,14 @@ internal sealed class OpsService : IOpsService
         return players.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
+    // A normal match (2026-11-06: the game's normal 1v1 and 2v2, on the Casual lists; Matchmaking/ModeRules.cs): unranked, so
+    // its notification says isCustomGame as a custom game's does, and the matchmaker marks it ovsQueue normal.
+    private static bool IsNormal(JsonElement config) => Str(config, "ovsQueue") == "normal";
+
+    // How a match is listed (ovsctl, the website's live matches): a rated 1v1 or 2v2 as "Ranked 1v1" / "Ranked 2v2", a normal
+    // one as its mode.
+    private static string? ListedMode(string? mode, bool rated) => rated && mode is "1v1" or "2v2" ? "Ranked " + mode : mode;
+
     // A Testing Grounds match (1v1 or 2v2): unranked, so its notification says isCustomGame as a custom game's does, but
     // its config override names the queue (Matchmaking/TestingGrounds.ConfigOverride). Null for any other match.
     private static Matchmaking.TestingGrounds.Queue? TestingGroundsOf(JsonElement config) =>
@@ -340,7 +348,8 @@ internal sealed class OpsService : IOpsService
 
             using var config = await JsonAsync(redis, matchId);
             if (config is null || !config.RootElement.TryGetProperty("players", out var players) || players.ValueKind != JsonValueKind.Array
-                || config.RootElement.TryGetProperty("isCustomGame", out var custom) && custom.ValueKind == JsonValueKind.True && TestingGroundsOf(config.RootElement) is null)
+                || config.RootElement.TryGetProperty("isCustomGame", out var custom) && custom.ValueKind == JsonValueKind.True && TestingGroundsOf(config.RootElement) is null
+                    && !IsNormal(config.RootElement))
             {
                 continue;
             }
@@ -377,7 +386,7 @@ internal sealed class OpsService : IOpsService
             using var set = await JsonAsync(redis, $"ranked_set:{setId}");
             using var final = set is null && endedAt is not null ? await JsonAsync(redis, Matches.RankedSets.FinalKey(setId)) : null;
             seen.Add(setId);
-            string? mode = TestingGroundsOf(config.RootElement)?.ListedMode ?? Str(config.RootElement, "mode");
+            string? mode = TestingGroundsOf(config.RootElement)?.ListedMode ?? ListedMode(Str(config.RootElement, "mode"), rated: !IsNormal(config.RootElement));
             results.Add(await MatchAsync(redis, setId, matchId, mode, players, (set ?? final)?.RootElement, finished: endedAt is not null && set is null));
         }
 
@@ -396,7 +405,7 @@ internal sealed class OpsService : IOpsService
             }
 
             seen.Add(setId);
-            results.Add(await MatchAsync(redis, setId, setId, Str(set.RootElement, "mode"), players, set.RootElement));
+            results.Add(await MatchAsync(redis, setId, setId, ListedMode(Str(set.RootElement, "mode"), rated: true), players, set.RootElement));
         }
 
         return ControlResult<IReadOnlyList<MatchView>>.Ok(results);

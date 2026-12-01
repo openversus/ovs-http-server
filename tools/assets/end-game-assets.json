@@ -564,6 +564,12 @@
     "character_slug": ""
   },
   {
+    "slug": "ovs_squad_fight",
+    "assetType": "MvsMetaWorldBuffHsda",
+    "assetPath": "/OVSExperimental/Mutators/SquadFight/ovs_squad_fight.ovs_squad_fight",
+    "character_slug": ""
+  },
+  {
     "slug": "character_ovs_random",
     "assetType": "CharacterData",
     "assetPath": "/OVS/Rewards/Characters/Random/character_ovs_random.character_ovs_random",

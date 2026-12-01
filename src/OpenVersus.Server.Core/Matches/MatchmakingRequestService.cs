@@ -21,8 +21,10 @@ namespace OpenVersus.Server.Core.Matches;
 // server's handleMatches_matchmaking_1v1_retail_request, handleMatches_matchmaking_2v2_retail_request and
 // handle_cancel_matchmaking (handlers/matches.ts) with queueMatch and cancelMatchmakingForAll (services/matchmakingService.ts).
 //
-// Criteria: 1v1-retail and ranked-1v1-retail are both the 1v1 request (the answer says 1v1-retail, the ticket 1v1: the
-// TS server has no ranked queue); 2v2-retail the 2v2 one. A 1v1 request from a lobby of two or more is the 2v2 request.
+// Criteria (2026-11-06, Matchmaking/ModeRules.cs): 1v1-retail and 2v2-retail, the game's normal 1v1 and 2v2, are the Casual
+// queue's (never rated), answered with the criteria they asked for; ranked-1v1-retail and ranked-2v2-retail, the game's
+// Ranked, are the rated 1v1 and 2v2 lists (until then normal 1v1 and ranked 1v1 were both the rated 1v1 request, as the TS
+// server had it, and ranked 2v2 was not answered). A 1v1 request from a lobby of two or more is the 2v2 request.
 // casual-retail (the Casual queue, which the TS server never answered): the same requests on their own lists, casual1v1
 // for a player alone in their lobby and casual2v2 for a lobby of two or more; the matchmaker pairs those with anyone not
 // blocked (no skill), and never rates the match. Their tickets' skill is 0 and the regular ratings are not read (a Casual
@@ -112,9 +114,13 @@ internal sealed class MatchmakingRequestService(IServiceProvider services, IClie
     {
         switch (criteria)
         {
-            case "1v1-retail" or "ranked-1v1-retail":
-                return await OneVersusOneAsync(request, Regular, ct);
+            case "1v1-retail":
+                return await OneVersusOneAsync(request, Normal, ct);
             case "2v2-retail":
+                return await TwoVersusTwoAsync(request, Normal, ct);
+            case "ranked-1v1-retail" or "ranked-1v1":
+                return await OneVersusOneAsync(request, Regular, ct);
+            case "ranked-2v2-retail" or "ranked-2v2":
                 return await TwoVersusTwoAsync(request, Regular, ct);
             case "casual-retail":
                 return await OneVersusOneAsync(request, Casual, ct);
@@ -154,8 +160,11 @@ internal sealed class MatchmakingRequestService(IServiceProvider services, IClie
             $"{(TestingGrounds is { } testingGrounds ? testingGrounds.ListedMode : IsFfa ? "FFA" : IsCasual ? $"Casual {size}" : List1v1 == Arenas.ArenaMatchmaking.List ? "Arena" : size)} matchmaking";
     }
 
-    private static readonly Queue Regular = new("1v1-retail", "2v2-retail", "1v1", "2v2");
+    // Ranked: the rated lists, answered with the game's ranked criteria.
+    private static readonly Queue Regular = new("ranked-1v1-retail", "ranked-2v2-retail", "1v1", "2v2");
     private static readonly Queue Casual = new("casual-retail", "casual-retail", Matchmaking.MatchmakingWorker.Casual1v1, Matchmaking.MatchmakingWorker.Casual2v2);
+    // The game's normal 1v1 and 2v2: the Casual queue's lists, answered with their own criteria.
+    private static readonly Queue Normal = Casual with { Criteria1v1 = "1v1-retail", Criteria2v2 = "2v2-retail" };
     // Solo only: its 2v2 names are never used.
     private static readonly Queue FreeForAll = new("ffa", "ffa", Matchmaking.MatchmakingWorker.Ffa, Matchmaking.MatchmakingWorker.Ffa);
     // The same queue as the game also asks for it, with the retail suffix as every other criteria (seen 2026-10-27 from the
@@ -214,10 +223,13 @@ internal sealed class MatchmakingRequestService(IServiceProvider services, IClie
         // 2v2, 1v1 Testing Grounds to 2v2 Testing Grounds. The answer stays the 1v1 request's; the ticket is queued on the
         // 2v2 list (its skill the 2v2 rating), a party's search is the 2v2 request, and the checks are the 2v2 queue's. A 1v1
         // Testing Grounds search stays 1v1 while 2v2 Testing Grounds is off (TestingGrounds:TwoVsTwoEnabled): nowhere to send it.
+        // Since 2026-11-06 normal 1v1 (on the Casual queue's lists) goes to normal 2v2, as ranked to ranked; the game's own
+        // Casual queue (casual-retail) stays as it was.
         Queue? twosday = null;
-        if ((queue == Regular || queue.TestingGrounds == Matchmaking.TestingGrounds.OneVsOne) && Matchmaking.Twosday.IsActive(services, time.GetUtcNow()))
+        bool regular = queue == Regular || queue == Normal;
+        if ((regular || queue.TestingGrounds == Matchmaking.TestingGrounds.OneVsOne) && Matchmaking.Twosday.IsActive(services, time.GetUtcNow()))
         {
-            twosday = queue == Regular ? Regular
+            twosday = regular ? queue
                 : await Matchmaking.TestingGrounds.IsOpenAsync(services, time.GetUtcNow(), Matchmaking.TestingGrounds.TwoVsTwo) ? TestingGrounds2v2Queue : null;
             if (twosday is not null)
             {
@@ -228,6 +240,11 @@ internal sealed class MatchmakingRequestService(IServiceProvider services, IClie
         if (await TestingGroundsRefusalAsync(twosday ?? queue, request) is { } refused)
         {
             return refused;
+        }
+
+        if (ModeBetaSpeedRefusal(twosday?.List2v2 ?? queue.List1v1, request, kind) is { } wrongSpeed)
+        {
+            return wrongSpeed;
         }
 
         // Beta Speed (FFA's with Ffa:Mutators; Testing Grounds' above): a game that runs another speed than the server's
@@ -296,7 +313,7 @@ internal sealed class MatchmakingRequestService(IServiceProvider services, IClie
         if (!await Matchmaking.TestingGrounds.IsOpenAsync(services, time.GetUtcNow(), testingGrounds))
         {
             log.LogInformation("Rejected {Queue} matchmaking for {Player}: the queue is closed (its days, Twosday, or TestingGrounds:Enabled off)", testingGrounds.ListedMode, me);
-            return new MatchmakingAnswer(200, Matchmaking.TestingGrounds.ClosedFailure(testingGrounds, ffa.CurrentValue), () => DisconnectForClosedQueueAsync(me));
+            return new MatchmakingAnswer(200, Matchmaking.TestingGrounds.ClosedFailure(testingGrounds, ffa.CurrentValue, Matchmaking.TestingGrounds.Of(services)), () => DisconnectForClosedQueueAsync(me));
         }
 
         if (Matchmaking.TestingGrounds.WrongBetaSpeed(Matchmaking.TestingGrounds.Of(services), testingGrounds, BetaSpeed.Of(services), request.BetaSpeed))
@@ -306,6 +323,20 @@ internal sealed class MatchmakingRequestService(IServiceProvider services, IClie
         }
 
         return null;
+    }
+
+    // A ranked or normal search whose list's mutators include Beta Speed (Matchmaking/ModeRules.cs: ranked's) from a game
+    // that runs another speed (started before a change: the match would desync; only the requester's game reports it).
+    private MatchmakingAnswer? ModeBetaSpeedRefusal(string list, PartyRequest request, string kind)
+    {
+        if (!Matchmaking.ModeRules.WrongBetaSpeed(Matchmaking.ModeRules.Of(services), list, BetaSpeed.Of(services), request.BetaSpeed))
+        {
+            return null;
+        }
+
+        log.LogInformation("Rejected {Kind} {List} matchmaking for {Player}: X-OVS-BetaSpeed {Theirs}, the server's is {Ours}",
+            kind, list, request.AccountId, request.BetaSpeed ?? "none", BetaSpeed.Of(services).Percent);
+        return new MatchmakingAnswer(200, Matchmaking.TestingGrounds.BetaSpeedFailure());
     }
 
     /// <summary>How long after a closed queue's refusal the searcher's game is disconnected (DisconnectForClosedQueueAsync).</summary>
@@ -389,6 +420,11 @@ internal sealed class MatchmakingRequestService(IServiceProvider services, IClie
         if (await TestingGroundsRefusalAsync(queue, request) is { } refused)
         {
             return refused;
+        }
+
+        if (ModeBetaSpeedRefusal(queue.List2v2, request, "2v2") is { } wrongSpeed)
+        {
+            return wrongSpeed;
         }
 
         await RemoveTicketsAsync(redis, me, s_allLists);

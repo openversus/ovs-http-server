@@ -1,0 +1,20 @@
+{
+  "slug": "openversus-ranked-thumbnail",
+  "name": "openversus_ranked_thumbnail",
+  "created_at": {
+    "_hydra_unix_date": 1796083200
+  },
+  "updated_at": {
+    "_hydra_unix_date": 1796083200
+  },
+  "s3_object_id": "openversus/openversus-ranked-thumbnail.png",
+  "auto_sync": true,
+  "file_size": 87696,
+  "file_type": "image/png",
+  "filename": "openversus-ranked-thumbnail.png",
+  "md5_checksum": "ccacf369aa3f1e7330b00512438a2389",
+  "auth_exempt": true,
+  "data": {},
+  "id": "68c3f0000000000000000006",
+  "download_url": "{{assets}}carousel/openversus-ranked-thumbnail.png"
+}

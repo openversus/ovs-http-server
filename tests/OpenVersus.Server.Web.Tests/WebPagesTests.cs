@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using OpenVersus.Server.Core.Access;
+using OpenVersus.Server.Core.FileStorage;
 using OpenVersus.Server.TestSupport;
 using StackExchange.Redis;
 
@@ -180,6 +181,31 @@ public sealed class WebPagesTests : IAsyncLifetime
         using var art = await Browser().GetAsync("/assets/openversus-update-required-keyart.png");
         Assert.Equal(HttpStatusCode.OK, art.StatusCode);
         Assert.Equal("public, max-age=300", art.Headers.CacheControl?.ToString());
+    }
+
+    [SkippableFact]
+    // The carousel's art: each file as its record says (size and MD5: the game's file sync checks what it downloads), and
+    // nothing else under /assets/carousel/.
+    public async Task TheCarouselArtIsServedAsItsRecordsSay()
+    {
+        Skip.IfNot(Configured, "set OVS_TEST_REDIS and OVS_TEST_MONGO to run");
+        foreach (string slug in FileStorageResponses.CarouselSlugs)
+        {
+            using var art = await Browser().GetAsync($"/assets/carousel/{slug}.png");
+            Assert.Equal(HttpStatusCode.OK, art.StatusCode);
+            Assert.Equal("image/png", art.Content.Headers.ContentType?.MediaType);
+            Assert.Equal("public, max-age=300", art.Headers.CacheControl?.ToString());
+            byte[] bytes = await art.Content.ReadAsByteArrayAsync();
+            var record = FileStorageResponses.OwnRecord(slug, "http://game.example/assets/");
+            Assert.Equal((long)record["file_size"]!, bytes.Length);
+            Assert.Equal((string?)record["md5_checksum"], Convert.ToHexStringLower(System.Security.Cryptography.MD5.HashData(bytes)));
+        }
+
+        foreach (string path in new[] { "/assets/carousel/home.html", "/assets/carousel/openversus-update-required-keyart.png" })
+        {
+            using var other = await Browser().GetAsync(path);
+            Assert.Equal(HttpStatusCode.NotFound, other.StatusCode);
+        }
     }
 
     [SkippableFact]

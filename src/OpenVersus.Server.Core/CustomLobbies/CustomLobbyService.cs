@@ -321,13 +321,11 @@ internal sealed class CustomLobbyService(IServiceProvider services, IMatchLaunch
         var redis = Redis();
         string lobbyId = ArgString(body["MatchID"]);
         string? style = body["TeamStyle"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
-        var lobby = await ApplyGameSettingsAsync(redis, lobbyId, me, GameModes.ForTeamStyle(style));
-        if (lobby is not null)
-        {
-            await SendAsync(redis, Ids(lobby, "PlayerGameplayPreferences"), [me],
-                Notice(new JsonObject { ["template_id"] = "TeamStyleChangedForCustomGame", ["MatchID"] = lobbyId, ["lobby"] = lobby.DeepClone() }, lobbyId));
-        }
 
+        // Squad Fight in Team Layout (Tuggernuts, 2026-11-17: "squad fight should make it 1v1. not allow 2s"): its entry asks for
+        // Other, the 1v1 mode with Squad Fight added to its world buffs. Any other style resets the buffs to its mode's own, so
+        // a mode goes off again. (Tag Team's entry comes as an invite: InviteAsync.)
+        var lobby = await TeamLayoutAsync(redis, lobbyId, me, style == SquadFight.TeamStyle ? "Solos" : style, style == SquadFight.TeamStyle ? SquadFight.Mutator : null);
         return LobbyDocuments.Ssc(new JsonObject { ["lobby"] = lobby });
     }
 
@@ -587,15 +585,33 @@ internal sealed class CustomLobbyService(IServiceProvider services, IMatchLaunch
         {
             // The mode's required buffs first, then the asked ones, each once.
             var asked = body["WorldBuffSlugs"] as JsonArray ?? throw new MissingFieldException("WorldBuffSlugs");
+            // A Team Layout mode on (Squad Fight / Tag Team) stays on (2026-11-20, Tuggernuts: Tag Team "didnt boot up" after
+            // picking Beta Speed and Shield HP): its tile is not in the mutator picker, so the picker's list never has it.
+            var kept = (stored["WorldBuffs"] as JsonArray ?? [])
+                .Where(b => b is JsonValue kv && kv.TryGetValue(out string? k) && (k == SquadFight.Mutator || k == SquadFight.TagMutator))
+                .Select(b => b?.DeepClone()).ToList();
+            if (kept.Count > 0)
+            {
+                log.LogInformation("Lobby {Lobby}: Team Layout mode {Modes} kept through the mutator change", lobbyId, string.Join(", ", kept.Select(k => k?.ToJsonString())));
+            }
+
             var seen = new HashSet<string>();
             merged = [];
-            foreach (var buff in GameModes.WorldBuffs(slug).Concat(asked))
+            foreach (var buff in GameModes.WorldBuffs(slug).Concat(asked).Concat(kept))
             {
                 // 2v2 Individual Stocks only means something with teams: a 1v1 lobby drops it, so its tile goes back off
                 // (Tuggernuts, 2026-10-14). Changing the mode resets the buffs to the mode's own (ApplyGameSettingsAsync).
                 if (GameModes.IsSolo(slug) && buff is JsonValue value && value.TryGetValue(out string? name) && name == GameModes.IndividualStocks)
                 {
                     log.LogInformation("Lobby {Lobby}: {Buff} left out of a 1v1 lobby's world buffs", lobbyId, name);
+                    continue;
+                }
+
+                // Squad Fight is 1v1 only for now (Tuggernuts, 2026-10-31: "squad fight should not exist for 2v2 yet"): any
+                // other lobby drops it the same way.
+                if (!GameModes.IsSolo(slug) && buff is JsonValue squadValue && squadValue.TryGetValue(out string? squadName) && squadName == SquadFight.Mutator)
+                {
+                    log.LogInformation("Lobby {Lobby}: {Buff} left out of a lobby that isn't 1v1", lobbyId, squadName);
                     continue;
                 }
 
@@ -831,6 +847,8 @@ internal sealed class CustomLobbyService(IServiceProvider services, IMatchLaunch
         // 8888 with CustomLobbies:SpectatorIndexes All8888).
         var entries = new List<MatchPlayer>();
         var spectatorEntries = new List<MatchPlayer>();
+        // Squad Fight (round 7): each bot's fighter (slug) and skin (asset path, when the lobby has one), for its squad.
+        var botFighters = new Dictionary<string, (string Character, string? Skin)>();
         int humansSeen = 0;
         foreach (var team in teams)
         {
@@ -871,6 +889,7 @@ internal sealed class CustomLobbyService(IServiceProvider services, IMatchLaunch
 
                     // The websocket builds a bot's match config from this (bots have no session or record).
                     var bot = player as JsonObject;
+                    botFighters[id] = (Str(bot?["Fighter"] as JsonObject, "Slug") ?? "character_jason", Str(bot?["Skin"] as JsonObject, "AssetPath"));
                     int difficulty = BotDefaults.Difficulty.TryGetValue(Str(bot, "BotSettingSlug") ?? "", out int d) ? d : BotDefaults.Difficulty["Medium"];
                     await redis.HashSetAsync($"bot_config:{id}",
                     [
@@ -897,6 +916,15 @@ internal sealed class CustomLobbyService(IServiceProvider services, IMatchLaunch
         string mode = style == "Solos" ? "1v1" : style == "FFA" ? "FFA" : "2v2";
         var fields = new JsonObject { ["isCustomGame"] = true };
         CopyIfPresent(config, "NumRingoutsForWin", fields, "customNumRingouts");
+        // Squad Fight: 3 lives each, one per fighter, whatever the lobby set (Tuggernuts: "squad size should be locked to 3.
+        // even if they set it up higher"). It is 1v1 only (set_world_buffs_for_custom_game drops it elsewhere).
+        // Tag Team the same way: one life per fighter, 2 (2026-11-20, Tuggernuts: "one life a piece. when your person dies, they
+        // are out and youre stuck with the other person").
+        if (SquadFight.ModeOf(lobby) is { Active: true } teamMode)
+        {
+            fields["customNumRingouts"] = teamMode.Size;
+        }
+
         CopyIfPresent(config, "MatchDuration", fields, "customMatchTime");
         CopyIfPresent(config, "AllowHazards", fields, "customHazards");
         fields["customShields"] = Truthy(config["EnableShields"]);
@@ -916,6 +944,24 @@ internal sealed class CustomLobbyService(IServiceProvider services, IMatchLaunch
         foreach (var player in all)
         {
             await redis.StringSetAsync(PlayerKey(player.PlayerId), lobbyId, s_matchTtl);
+        }
+
+        // Squad Fight / Tag Team: who plays the match (humans by player index), so both clients get the same frozen squads.
+        if (SquadFight.ModeOf(lobby) is { Active: true } squadMode)
+        {
+            // Round 7: a Squad Fight match's bots too (Tuggernuts: "can you not just assign the bot 2 extra random fighters?"):
+            // each gets a squad, its own fighter first; in Tag Team too (2026-11-20, Tuggernuts: "bots dont spawn both of their
+            // fighters").
+            bool withBots = true;
+            await SquadFight.RecordMatchAsync(redis, lobbyId, launched.MatchId, squadMode.Size,
+                entries.Where(p => !p.IsBot || withBots).Select(p => p.IsBot && botFighters.TryGetValue(p.PlayerId, out var f)
+                    ? new SquadFight.Seat(p.PlayerId, p.PlayerIndex, p.TeamIndex, Bot: true, Character: f.Character, Skin: f.Skin)
+                    : new SquadFight.Seat(p.PlayerId, p.PlayerIndex, p.TeamIndex, Bot: p.IsBot)));
+        }
+        else
+        {
+            // Any other match: the lobby's last Squad Fight / Tag Team match is over, so GET /ovs/squad no longer answers its squads.
+            await SquadFight.ForgetMatchAsync(redis, lobbyId);
         }
 
         log.LogInformation("Custom match {Match} started from lobby {Lobby} on map {Map} with {Count} players", launched.MatchId, lobbyId, map, all.Count);
@@ -1045,12 +1091,65 @@ internal sealed class CustomLobbyService(IServiceProvider services, IMatchLaunch
         }
     }
 
+    /// <summary>
+    /// A Team Layout pick applied (the leader's): the style's mode, plus <paramref name="mode"/>'s world buff when one of our
+    /// modes was picked (Squad Fight or Tag Team, each a 1v1 lobby); the lobby told (TeamStyleChangedForCustomGame, and
+    /// WorldBuffsSetForCustomGame for a mode). The lobby after, or null.
+    /// </summary>
+    /// <paramref name="tellMe"/>: the leader gets the notice too (an invite's answer carries no lobby, so without it the
+    /// leader's own lobby never switched to 1v1: 2026-11-20, Tuggernuts: "tag team currently doesnt force it to 1v1").
+    private async Task<JsonObject?> TeamLayoutAsync(IDatabase redis, string lobbyId, string me, string? style, string? mode, bool tellMe = false)
+    {
+        string slug = GameModes.ForTeamStyle(style);
+        var lobby = await ApplyGameSettingsAsync(redis, lobbyId, me, slug);
+        if (lobby is not null && mode is not null)
+        {
+            var buffs = GameModes.WorldBuffs(slug);
+            buffs.Add(mode);
+            if (!(await EvalAsync(redis, "set_world_buffs", [LobbyKey(lobbyId)], [me, Js.Stringify(buffs)])).IsNull)
+            {
+                lobby = await GetLobbyAsync(redis, lobbyId) ?? lobby;
+                await SendToLobbyAsync(redis, lobbyId, Notice(new JsonObject { ["template_id"] = "WorldBuffsSetForCustomGame", ["MatchID"] = lobbyId, ["WorldBuffs"] = buffs.DeepClone() }, lobbyId));
+            }
+
+            log.LogInformation("Lobby {Lobby}: {Mode} from Team Layout (1v1, {Buffs})", lobbyId, mode, buffs.ToJsonString());
+        }
+
+        if (lobby is not null)
+        {
+            await SendAsync(redis, Ids(lobby, "PlayerGameplayPreferences"), tellMe ? [] : [me],
+                Notice(new JsonObject { ["template_id"] = "TeamStyleChangedForCustomGame", ["MatchID"] = lobbyId, ["lobby"] = lobby.DeepClone() }, lobbyId));
+        }
+
+        return lobby;
+    }
+
     /// <summary>invite_to_player_lobby: the invite, to the invited player.</summary>
     private async Task<JsonObject> InviteAsync(string lobbyId, string me, JsonObject body)
     {
         var redis = Redis();
         bool spectator = Truthy(body["IsSpectator"]);
         var isSpectator = body["IsSpectator"]?.DeepClone() ?? false;
+        // Tag Team's Team Layout entry (2026-11-20): the game's ChangeTeamStyle only carries the game's team styles, so the lobby
+        // sends its mode as an invite to "ovs:mode:<mode>" (the one lobby request with free text). Applied as a Team Layout
+        // pick; nobody is invited.
+        if (body["InviteeAccountID"] is JsonValue m && m.TryGetValue<string>(out var target) && target.StartsWith(SquadFight.ModeInvitePrefix, StringComparison.Ordinal))
+        {
+            string? mode = target[SquadFight.ModeInvitePrefix.Length..] switch
+            {
+                "tag_team" => SquadFight.TagMutator,
+                "squad_fight" => SquadFight.Mutator,
+                _ => null,
+            };
+            log.LogInformation("Custom lobby {Lobby}: Team Layout mode {Target} from {Player}", lobbyId, target, me);
+            if (mode is not null)
+            {
+                await TeamLayoutAsync(redis, lobbyId, me, "Solos", mode, tellMe: true);
+            }
+
+            return LobbyDocuments.Ssc(new JsonObject { ["MatchID"] = lobbyId, ["IsSpectator"] = isSpectator });
+        }
+
         if (await GetLobbyAsync(redis, lobbyId) is not null && body["InviteeAccountID"] is JsonValue v && v.TryGetValue<string>(out var invitee))
         {
             await PlayerMessages.SendAsync(redis, [invitee], new JsonObject
@@ -1144,7 +1243,7 @@ internal sealed class CustomLobbyService(IServiceProvider services, IMatchLaunch
 
     // ── Lobbies ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-    private static string LobbyKey(string lobbyId) => $"custom_lobby_ssc:{lobbyId}";
+    internal static string LobbyKey(string lobbyId) => $"custom_lobby_ssc:{lobbyId}";
 
     internal static string PlayerKey(string playerId) => $"ssc_custom_lobby_player:{playerId}";
 

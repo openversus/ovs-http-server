@@ -24,6 +24,8 @@ public static class ClientGameplayGate
         "/matches/matchmaking/1v1-retail/request",
         "/matches/matchmaking/ranked-1v1-retail/request",
         "/matches/matchmaking/2v2-retail/request",
+        // Ranked 2v2, the game's own, answered since 2026-11-06 (Matchmaking/ModeRules.cs).
+        "/matches/matchmaking/ranked-2v2-retail/request",
         // The Casual queue, which the TS server never answered (its gate list had no entry for it).
         "/matches/matchmaking/casual-retail/request",
         // FFA: the TS server checked it in its handler only (the same answer).

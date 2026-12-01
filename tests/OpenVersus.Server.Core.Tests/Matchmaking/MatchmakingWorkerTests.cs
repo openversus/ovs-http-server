@@ -73,9 +73,14 @@ public sealed class MatchmakingWorkerTests : IAsyncLifetime
     // FFA always open unless a test says otherwise (the window has tests of its own: FfaScheduleTests). Testing Grounds as its
     // settings say (closed on FFA's days), Twosday off, so a run on a real Tuesday evening is like any other.
     private MatchmakingWorker Worker(Ports? ports = null, bool p2p = false, FfaSettings? ffa = null, TimeProvider? time = null, MatchmakingPopulationSettings? population = null,
-        TestingGroundsSettings? testingGrounds = null) => new(new ServiceCollection().AddSingleton<IConnectionMultiplexer>(_redis!)
+        TestingGroundsSettings? testingGrounds = null, ModeRulesSettings? modes = null) => new(new ServiceCollection().AddSingleton<IConnectionMultiplexer>(_redis!)
             .Configure<TwosdaySettings>(o => o.Enabled = false)
-            .AddSingleton<Microsoft.Extensions.Options.IOptionsMonitor<TestingGroundsSettings>>(new TestOptions<TestingGroundsSettings>(testingGrounds ?? new TestingGroundsSettings()))
+            .AddSingleton<Microsoft.Extensions.Options.IOptionsMonitor<TestingGroundsSettings>>(new TestOptions<TestingGroundsSettings>(testingGrounds ?? new TestingGroundsSettings { OneVsOneEnabled = true, BesideFfa = false, Enabled = true }))
+            // The regular queues without mutators unless a test gives them (ModeRules.cs).
+            .AddSingleton<Microsoft.Extensions.Options.IOptionsMonitor<ModeRulesSettings>>(new TestOptions<ModeRulesSettings>(modes ?? new ModeRulesSettings
+            {
+                NormalMutators = "", Ranked1v1Mutators = "", Ranked2v2Mutators = "",
+            }))
             .BuildServiceProvider(),
         ports ?? new Ports(), new TestOptions<MatchmakingSettings>(new MatchmakingSettings()), new TestOptions<RollbackSettings>(new RollbackSettings { P2P = p2p }),
         new TestOptions<FfaSettings>(ffa ?? new FfaSettings { WeekendOnly = false }), new TestOptions<MatchmakingPopulationSettings>(population ?? new MatchmakingPopulationSettings()),
@@ -443,7 +448,7 @@ public sealed class MatchmakingWorkerTests : IAsyncLifetime
         await QueueAsync(TestingGrounds.TwoVsTwo.List, [4], age: 2);
         await QueueAsync(TestingGrounds.OneVsOne.List, [5], age: 2);
         await QueueAsync(TestingGrounds.OneVsOne.List, [6], age: 1);
-        await Worker(testingGrounds: new TestingGroundsSettings { AlwaysOpen = true }).TickAsync(Db);
+        await Worker(testingGrounds: new TestingGroundsSettings { OneVsOneEnabled = true, BesideFfa = false, Enabled = true, AlwaysOpen = true }).TickAsync(Db);
 
         var matches = await MatchesAsync();
         Assert.Equal(2, matches.Count);
@@ -470,6 +475,50 @@ public sealed class MatchmakingWorkerTests : IAsyncLifetime
                 var team = notification["players"]!.AsArray().ToDictionary(p => (string)p!["playerId"]!, p => (int)p!["teamIndex"]!);
                 Assert.Equal(team[Id(1)], team[Id(2)]);
                 Assert.NotEqual(team[Id(1)], team[Id(3)]);
+            }
+        }
+    }
+
+    [Fact]
+    // The regular queues (ModeRules.cs, 2026-11-06): ranked 1v1 and 2v2, rated (a ranked set, not a password match), run
+    // Beta Speed and Shield HP, 2v2 with its own 4 shared ringouts (no Individual Stocks or Friendly Fire, 2026-11-13);
+    // normal (the Casual lists), never rated, runs Shield HP only.
+    public async Task TheRegularQueuesRunTheirModesMutators()
+    {
+        if (_redis is null)
+        {
+            return;
+        }
+
+        await QueueAsync("2v2", [1, 2], age: 4);
+        await QueueAsync("2v2", [3], age: 3);
+        await QueueAsync("2v2", [4], age: 2);
+        await QueueAsync("1v1", [5], age: 2);
+        await QueueAsync("1v1", [6], age: 1);
+        await QueueAsync(MatchmakingWorker.Casual1v1, [7], age: 2);
+        await QueueAsync(MatchmakingWorker.Casual1v1, [8], age: 1);
+        await Worker(modes: new ModeRulesSettings()).TickAsync(Db);
+
+        var matches = await MatchesAsync();
+        foreach (var (list, rated, buffs, ringouts) in new[]
+        {
+            ("2v2", true, new[] { "ovs_beta_speed", "ovs_shield_hp" }, (int?)null),
+            ("1v1", true, new[] { "ovs_beta_speed", "ovs_shield_hp" }, null),
+            (MatchmakingWorker.Casual1v1, false, new[] { "ovs_shield_hp" }, null),
+        })
+        {
+            var match = Assert.Single(matches, m => (string?)m["matchType"] == list);
+            string matchId = (string)match["matchId"]!;
+            var notification = JsonNode.Parse((await Db.StringGetAsync(matchId)).ToString())!;
+            Assert.Equal(buffs, notification["worldBuffs"]!.AsArray().Select(b => b!.GetValue<string>()));
+            Assert.Equal(ringouts, (int?)notification["customNumRingouts"]);
+            Assert.Equal((rated, !rated), (await Db.KeyExistsAsync($"ranked_set:{matchId}"), match["isPasswordMatch"] is not null));
+            if (rated)
+            {
+                // The set keeps game 1's rules for its next games (RankedSets.NextGameAsync).
+                var set = JsonNode.Parse((await Db.StringGetAsync($"ranked_set:{matchId}")).ToString())!;
+                Assert.Equal(buffs, set["rules"]!["worldBuffs"]!.AsArray().Select(b => b!.GetValue<string>()));
+                Assert.Equal(ringouts, (int?)set["rules"]!["customNumRingouts"]);
             }
         }
     }
@@ -563,7 +612,7 @@ public sealed class MatchmakingWorkerTests : IAsyncLifetime
         await Db.StringSetAsync($"player_lobby:{Id(1)}", Id(900));
         await Db.StringSetAsync($"party_ready:{Id(900)}", "1");
         var wednesday = new Clock(DateTimeOffset.Parse("2026-10-07T18:00:00Z"));
-        await Worker(ffa: new FfaSettings(), time: wednesday).TickAsync(Db);
+        await Worker(ffa: new FfaSettings { WeekendOnly = true }, time: wednesday).TickAsync(Db);
 
         Assert.Empty(await QueuedAsync(MatchmakingWorker.Ffa));
         Assert.Single(await QueuedAsync("1v1"));

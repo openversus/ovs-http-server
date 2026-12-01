@@ -1,0 +1,20 @@
+{
+  "slug": "openversus-welcome-thumbnail",
+  "name": "openversus_welcome_thumbnail",
+  "created_at": {
+    "_hydra_unix_date": 1796083200
+  },
+  "updated_at": {
+    "_hydra_unix_date": 1796083200
+  },
+  "s3_object_id": "openversus/openversus-welcome-thumbnail.png",
+  "auto_sync": true,
+  "file_size": 138686,
+  "file_type": "image/png",
+  "filename": "openversus-welcome-thumbnail.png",
+  "md5_checksum": "c62ef57e3d342872db2502285a27e36e",
+  "auth_exempt": true,
+  "data": {},
+  "id": "68c3f0000000000000000004",
+  "download_url": "{{assets}}carousel/openversus-welcome-thumbnail.png"
+}

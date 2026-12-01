@@ -17,9 +17,9 @@ override header, not on the wire method. `?` means the method is not known yet.
 **Websockets** (not in the tables): the Hydra realtime socket (the ws service; binary Hydra messages; the
 server pings `0x0c` every 20 s and the game answers `0x0a`).
 
-**Totals.** 267 routes. The game can call 223 Hydra/engine/social routes and SSC functions; the TS
+**Totals.** 269 routes. The game can call 223 Hydra/engine/social routes and SSC functions; the TS
 server answers 115. Not answered: 33 routes and 75 SSC functions.
-OpenVersus's own, not the game: openversus client mod 11, rollback server 11, website (browser) 18, admin and data sync 4.
+OpenVersus's own, not the game: openversus client mod 13, rollback server 11, website (browser) 18, admin and data sync 4.
 
 Every row in `routes.json` has a `kind`: `game`, or one of OpenVersus's own (`ovs-client`,
 `ovs-rollback`, `ovs-web`, `ovs-admin`). The skeleton's endpoint folders follow the same split.
@@ -159,6 +159,8 @@ Every row in `routes.json` has a `kind`: `game`, or one of OpenVersus's own (`ov
 | POST | `/ovs/netstats` | web | — | yes | server only |
 | GET | `/ovs/notifications` | web | capture ×2299 | yes | capture only; server only |
 | POST | `/ovs/quit` | web | — | yes | server only |
+| GET | `/ovs/squad` | web | — | **no** | C# only: the Squad Fight / Tag Team pregame picker (whether the lobby runs ovs_squad_fight (3 fighters) or ovs_tag_team (2), the roster, the player's picks) |
+| POST | `/ovs/squad/picks` | web | — | **no** | C# only: the Squad Fight pregame picker saves the player's picks (squad_picks:{player}) |
 
 ## OpenVersus's own: Rollback server
 
@@ -185,6 +187,7 @@ Every row in `routes.json` has a `kind`: `game`, or one of OpenVersus's own (`ov
 | GET | `/api/leaderboard/{mode}` | web | — | yes | server only |
 | GET | `/api/leaderboard/{mode}/me` | web | — | yes | server only |
 | GET | `/api/matches` | web | — | yes | server only |
+| GET | `/assets/carousel/{file}` | web | — | **no** | C# only: the home screen carousel's art (file records openversus-{welcome,ranked,namechange}-{keyart,thumbnail}) |
 | GET | `/assets/openversus-update-required-keyart.png` | web | — | yes | server only |
 | GET | `/assets/openversus-update-required-thumbnail.png` | web | — | yes | server only |
 | GET | `/favicon/{image}` | web | — | yes | server only |

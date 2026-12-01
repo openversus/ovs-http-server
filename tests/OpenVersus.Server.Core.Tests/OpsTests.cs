@@ -338,7 +338,8 @@ public sealed class OpsTests : IAsyncLifetime
 
         var s1 = matches.Single(m => m.SetId == "s1");
         Assert.Equal("m1", s1.MatchId);
-        Assert.Equal("1v1", s1.Mode);
+        // A rated set is listed as ranked (2026-11-06: the normal 1v1 and 2v2 are their own queues, Matchmaking/ModeRules.cs).
+        Assert.Equal("Ranked 1v1", s1.Mode);
         Assert.Equal([1, 0], s1.Scores);
         Assert.Equal("character_shaggy", s1.Teams["0"].Single().Character);
         Assert.Equal("character_batman", s1.Teams["1"].Single().Character);

@@ -36,6 +36,7 @@ GET	/arenas/{id}/instances	http
 GET	/arenas/{id}/instances/{instance}/participants/{participant}	http
 GET	/assets/openversus-update-required-keyart.png	web
 GET	/assets/openversus-update-required-thumbnail.png	web
+GET	/assets/carousel/{file}	web
 PUT	/batch	http
 GET	/clans/{id}/{sub}	http
 GET	/commerce/catalog/{id}/products	http

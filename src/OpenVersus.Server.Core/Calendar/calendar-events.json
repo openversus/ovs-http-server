@@ -28,8 +28,8 @@
               "s5_battlepass_message_smalltitle": "Welcome to OpenVersus"
             }
           },
-          "smallImage": "openversus-update-required-thumbnail",
-          "largeImage": "openversus-update-required-keyart",
+          "smallImage": "openversus-welcome-thumbnail",
+          "largeImage": "openversus-welcome-keyart",
           "actionData": {
             "actionButtonTitle": {
               "localizations": {
@@ -89,29 +89,38 @@
           "display_in_modal": true,
           "description": {
             "localizations": {
-              "ovs_testing_grounds_description": "New ideas, tried before they ship. Testing Grounds is where changes to the game are played before they go live. In 1v1 it's Beta Speed with Shield HP: the faster pace of the game's beta, and a shield that cracks as it takes hits, breaks if it takes too many and recharges over time. In 2v2 it's Individual Stocks with Friendly Fire: every player has their own lives, and your hits land on your teammate too. Pick Testing Grounds in the game mode menu and tell us what you think in the Discord."
+              "ovs_ranked_description": "Ranked 1v1 and 2v2 are open. Ranked plays at Beta Speed, the faster pace of the game's beta, with Shield HP: your shield cracks as it takes hits, breaks if it takes too many and recharges over time. Every set counts toward your rating. Normal 1v1 and 2v2 stay unranked, at the normal speed."
             }
           },
-          "priority": 1000,
+          "priority": 1050,
           "slug": "",
           "title": {
             "localizations": {
-              "ovs_testing_grounds_title": "TESTING GROUNDS"
+              "ovs_ranked_title": "RANKED IS LIVE"
             }
           },
           "titleSmall": {
             "localizations": {
-              "ovs_testing_grounds_smalltitle": "Testing Grounds"
+              "ovs_ranked_smalltitle": "Ranked"
             }
           },
-          "smallImage": "openversus-update-required-thumbnail",
-          "largeImage": "openversus-update-required-keyart"
+          "smallImage": "openversus-ranked-thumbnail",
+          "largeImage": "openversus-ranked-keyart",
+          "actionData": {
+            "actionButtonTitle": {
+              "localizations": {
+                "ovs_ranked_button": "View Leaderboards"
+              }
+            },
+            "isActionable": true,
+            "website": "https://prod.openversus.org/leaderboard"
+          }
         },
         "tags": [],
         "entry": {
-          "id": "6a2a0b0c0d0e0f1011121314",
-          "root_entry_id": "6a2a0b0c0d0e0f1011121314",
-          "name": "OpenVersus Testing Grounds Message",
+          "id": "6a2a0b0c0d0e0f1011121320",
+          "root_entry_id": "6a2a0b0c0d0e0f1011121320",
+          "name": "OpenVersus Ranked Message",
           "calendar_type_slug": "carousel",
           "entry_type": "one-time",
           "deleted": false,
@@ -120,7 +129,7 @@
           }
         },
         "disabled": false,
-        "event_record_id": "6a2a0b0c0d0e0f1011121315",
+        "event_record_id": "6a2a0b0c0d0e0f1011121321",
         "state": "running",
         "controlled_features": [
           {
@@ -129,7 +138,83 @@
               "global_message_lookups": [
                 {
                   "slug": "carousel-entries",
-                  "id": "6a2a0b0c0d0e0f1011121316"
+                  "id": "6a2a0b0c0d0e0f1011121322"
+                }
+              ],
+              "features": [
+                {
+                  "global_message_feature_name": "enabled",
+                  "global_message_feature_value": true
+                }
+              ]
+            }
+          }
+        ],
+        "controlled_data": [],
+        "event_type": "carousel-entry"
+      },
+      {
+        "start_at": {
+          "_hydra_unix_date": 1793836800
+        },
+        "end_at": {
+          "_hydra_unix_date": 1893456000
+        },
+        "data": {
+          "featured": false,
+          "display_in_modal": true,
+          "description": {
+            "localizations": {
+              "ovs_namechange_description": "Change it anytime on our website. Open the name change page from the same internet connection you play on. If more than one account plays from it, pick yours, then type your new name. Names can be up to 24 characters and must not already be taken."
+            }
+          },
+          "priority": 1000,
+          "slug": "",
+          "title": {
+            "localizations": {
+              "ovs_namechange_title": "CHANGE YOUR NAME"
+            }
+          },
+          "titleSmall": {
+            "localizations": {
+              "ovs_namechange_smalltitle": "Change Your Name"
+            }
+          },
+          "smallImage": "openversus-namechange-thumbnail",
+          "largeImage": "openversus-namechange-keyart",
+          "actionData": {
+            "actionButtonTitle": {
+              "localizations": {
+                "ovs_namechange_button": "Change My Name"
+              }
+            },
+            "isActionable": true,
+            "website": "https://prod.openversus.org/namechange"
+          }
+        },
+        "tags": [],
+        "entry": {
+          "id": "6a2a0b0c0d0e0f1011121330",
+          "root_entry_id": "6a2a0b0c0d0e0f1011121330",
+          "name": "OpenVersus Name Change Message",
+          "calendar_type_slug": "carousel",
+          "entry_type": "one-time",
+          "deleted": false,
+          "task_start_at": {
+            "_hydra_unix_date": 1793836800
+          }
+        },
+        "disabled": false,
+        "event_record_id": "6a2a0b0c0d0e0f1011121331",
+        "state": "running",
+        "controlled_features": [
+          {
+            "feature_name": "global_message",
+            "feature_settings": {
+              "global_message_lookups": [
+                {
+                  "slug": "carousel-entries",
+                  "id": "6a2a0b0c0d0e0f1011121332"
                 }
               ],
               "features": [

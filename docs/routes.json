@@ -525,6 +525,21 @@
   },
   {
     "method": "GET",
+    "path": "/assets/carousel/{file}",
+    "area": "assets",
+    "binary": null,
+    "capture": 0,
+    "server": [],
+    "notes": [
+      "C# only: the home screen carousel's art (file records openversus-{welcome,ranked,namechange}-{keyart,thumbnail})"
+    ],
+    "kind": "ovs-web",
+    "in_game": false,
+    "in_server": false,
+    "owner": "web"
+  },
+  {
+    "method": "GET",
     "path": "/assets/openversus-update-required-keyart.png",
     "area": "assets",
     "binary": null,

@@ -1,0 +1,20 @@
+{
+  "slug": "openversus-namechange-thumbnail",
+  "name": "openversus_namechange_thumbnail",
+  "created_at": {
+    "_hydra_unix_date": 1796083200
+  },
+  "updated_at": {
+    "_hydra_unix_date": 1796083200
+  },
+  "s3_object_id": "openversus/openversus-namechange-thumbnail.png",
+  "auto_sync": true,
+  "file_size": 101155,
+  "file_type": "image/png",
+  "filename": "openversus-namechange-thumbnail.png",
+  "md5_checksum": "a9e0ea506270a8bf880eeb820dd1ab95",
+  "auth_exempt": true,
+  "data": {},
+  "id": "68c3f0000000000000000008",
+  "download_url": "{{assets}}carousel/openversus-namechange-thumbnail.png"
+}

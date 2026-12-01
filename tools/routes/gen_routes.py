@@ -140,7 +140,8 @@ SSC_BENCH = {"retry_current_rift_node": ("PUT", "bench proxy log 2026-09-30 (Ret
 CSHARP_ONLY = [("POST", "/ovs_match_inputs", "C# only: the rollback server's recording of a match's inputs (its InputRecording settings)"),
                ("GET", "/ovs/client-settings", "C# only: what the OpenVersus client reads at startup (BetaSpeed:Percent)"),
                ("GET", "/ovs/squad", "C# only: the Squad Fight / Tag Team pregame picker (whether the lobby runs ovs_squad_fight (3 fighters) or ovs_tag_team (2), the roster, the player's picks)"),
-               ("POST", "/ovs/squad/picks", "C# only: the Squad Fight pregame picker saves the player's picks (squad_picks:{player})")]
+               ("POST", "/ovs/squad/picks", "C# only: the Squad Fight pregame picker saves the player's picks (squad_picks:{player})"),
+               ("GET", "/assets/carousel/{file}", "C# only: the home screen carousel's art (file records openversus-{welcome,ranked,namechange}-{keyart,thumbnail})")]
 
 
 EXE = pathlib.Path.home() / ".local/share/Steam/steamapps/common/MultiVersus/MultiVersus/Binaries/Win64/MultiVersus-Win64-Shipping.exe"

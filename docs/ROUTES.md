@@ -187,6 +187,7 @@ Every row in `routes.json` has a `kind`: `game`, or one of OpenVersus's own (`ov
 | GET | `/api/leaderboard/{mode}` | web | — | yes | server only |
 | GET | `/api/leaderboard/{mode}/me` | web | — | yes | server only |
 | GET | `/api/matches` | web | — | yes | server only |
+| GET | `/assets/carousel/{file}` | web | — | **no** | C# only: the home screen carousel's art (file records openversus-{welcome,ranked,namechange}-{keyart,thumbnail}) |
 | GET | `/assets/openversus-update-required-keyart.png` | web | — | yes | server only |
 | GET | `/assets/openversus-update-required-thumbnail.png` | web | — | yes | server only |
 | GET | `/favicon/{image}` | web | — | yes | server only |

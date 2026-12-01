@@ -1,6 +1,12 @@
 [
   "{{update-keyart}}",
   "{{update-thumbnail}}",
+  "{{own:openversus-welcome-keyart}}",
+  "{{own:openversus-welcome-thumbnail}}",
+  "{{own:openversus-ranked-keyart}}",
+  "{{own:openversus-ranked-thumbnail}}",
+  "{{own:openversus-namechange-keyart}}",
+  "{{own:openversus-namechange-thumbnail}}",
   {
     "slug": "ftue-carousel-keyart-compressed",
     "name": "ftue_carousel_keyart_compressed",

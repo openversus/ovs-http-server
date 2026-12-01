@@ -19,8 +19,7 @@ public sealed class GetFileStorageBySlug : JsonBodyEndpoint
 
     public override Task HandleAsync(CancellationToken ct) => Route<string>("slug") switch
     {
-        FileStorageResponses.UpdateKeyart or FileStorageResponses.UpdateThumbnail =>
-            SendJsonAsync(FileStorageResponses.UpdateRecord(Route<string>("slug")!, AssetsUrl.Of(HttpContext)), ct),
+        { } own when FileStorageResponses.OwnSlugs.Contains(own) => SendJsonAsync(FileStorageResponses.OwnRecord(own, AssetsUrl.Of(HttpContext)), ct),
         { } slug when FileStorageResponses.StaticSlugs.Contains(slug) => SendStaticAsync($"file-storage-{slug}", ct),
         _ => SendTsCatchAllAsync(ct),
     };

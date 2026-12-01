@@ -104,6 +104,7 @@ public static class SeasonHosting
     public static WebApplicationBuilder AddSeasons(this WebApplicationBuilder builder)
     {
         builder.AddSetting<SeasonSettings>("Season");
+        builder.AddSetting<RankedSeasonSettings>("RankedSeason");
         builder.Services.AddSingleton<ISeasonService, SeasonService>();
         return builder;
     }

@@ -51,6 +51,7 @@ public static class TsEnvironment
         ("UDP_SERVER_IP", "Rollback:UdpServerIp"),
         ("UDP_PORT", "Rollback:UdpPort"),
         ("P2P_NODE_PORT", "Rollback:P2PNodePort"),
+        ("P2P_MAX_PLAYERS", "Rollback:P2PMaxPlayers"),
         ("MATCHUPDATEKEY", "Rollback:MatchUpdateKey"),
         ("P2P_NODE_SIGNING_KEY", "Rollback:NodeSigningKey"),
         ("P2P_NODE_SIGNING_KEY_FILE", "Rollback:NodeSigningKeyFile"),

@@ -45,6 +45,11 @@ public sealed class TsEnvironmentTests
     public void P2PRollbackReadsAsTheTsServerCompares(string value, string expected) =>
         Assert.Equal(expected, With(new() { ["P2P_ROLLBACK"] = value })["Rollback:P2P"]);
 
+    [Fact]
+    // P2P_MAX_PLAYERS, a number, passes through as it is.
+    public void P2PMaxPlayersComesFromItsVariable() =>
+        Assert.Equal("2", With(new() { ["P2P_MAX_PLAYERS"] = "2" })["Rollback:P2PMaxPlayers"]);
+
     [Theory]
     // FFA_WEEKEND_ONLY is envalid's bool too (src/env/env.ts).
     [InlineData("f", "false")]

@@ -649,7 +649,7 @@ internal sealed class MatchmakingWorker(IServiceProvider services, IMatchLaunche
         }
 
         // As the TS worker's markP2P: a P2P match gets no rollback server unless its nodes find no direct path.
-        bool p2p = await Matches.P2P.MarkAsync(redis, notification, rollback.CurrentValue.P2P, log);
+        bool p2p = await Matches.P2P.MarkAsync(redis, notification, rollback.CurrentValue.P2P, log, rollback.CurrentValue.P2PMaxPlayers);
         if (!p2p)
         {
             launcher.DeployIfOnDemand(port, matchId);

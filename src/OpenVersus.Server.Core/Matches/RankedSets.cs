@@ -803,7 +803,7 @@ internal sealed class RankedSets(IServiceProvider services, IMatchLauncher launc
             ["rollbackPort"] = port,
         };
         ApplyGameRules(notification, set, ModeRules.Of(services), mode);
-        bool p2p = await P2P.MarkAsync(redis, notification, rollback.CurrentValue.P2P, log);
+        bool p2p = await P2P.MarkAsync(redis, notification, rollback.CurrentValue.P2P, log, rollback.CurrentValue.P2PMaxPlayers);
         if (!p2p)
         {
             launcher.DeployIfOnDemand(port, matchId);

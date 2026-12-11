@@ -24,6 +24,12 @@ public sealed record BanRequest(
 /// <summary>A lift made: the ban records lifted, the identifiers no longer banned, and those still banned and why.</summary>
 public sealed record LiftResult(string PlayerId, string Name, IReadOnlyList<string> LiftedBans, IReadOnlyList<string> NoLongerBanned, IReadOnlyList<string> StillBanned);
 
+/// <summary>
+/// A lift of one ban record by its ban id: the lift made (<paramref name="Lift"/>), or why none was: no record with that
+/// id (<paramref name="Found"/> false), or the record was already lifted (<paramref name="AlreadyLiftedAt"/>).
+/// </summary>
+public sealed record BanIdLiftResult(LiftResult? Lift, bool Found, DateTime? AlreadyLiftedAt);
+
 /// <summary>A lift of single values: those lifted (with the file each came from), those no longer banned, those still banned and why, and those that had no active entry.</summary>
 public sealed record ValueLiftResult(IReadOnlyList<string> Lifted, IReadOnlyList<string> NoLongerBanned, IReadOnlyList<string> StillBanned, IReadOnlyList<string> NotFound);
 
@@ -41,6 +47,12 @@ public interface IPersonBans
     /// removed from its file). Null when Mongo, the source of truth, is not configured.
     /// </summary>
     Task<LiftResult?> LiftAsync(string playerId, string reason, string source, CancellationToken ct = default);
+
+    /// <summary>
+    /// Lifts one ban record, by its ban id (the player's other bans stay): takes out of effect each identifier it banned
+    /// that no other active ban holds. Null when Mongo is not configured.
+    /// </summary>
+    Task<BanIdLiftResult?> LiftBanAsync(string banId, string reason, string source, CancellationToken ct = default);
 
     /// <summary>
     /// Lifts single values ({kind, value} in the bans collection: a ban file's entries); each is let through unless another
@@ -187,20 +199,95 @@ internal sealed class PersonBans(IServiceProvider services, IOptionsMonitor<BanS
         string player = id.ToString();
         var account = await mongo.GetCollection<BsonDocument>(PlayerRecord.Collection).Find(new BsonDocument("_id", id)).FirstOrDefaultAsync(ct);
         var lifted = await records.Find(BanStore.Active & Builders<BsonDocument>.Filter.Eq("player.id", player)).ToListAsync(ct);
-        var now = time.GetUtcNow();
-        if (lifted.Count > 0)
-        {
-            await records.UpdateManyAsync(Builders<BsonDocument>.Filter.In("_id", lifted.Select(r => r["_id"])),
-                Builders<BsonDocument>.Update.Set("lifted_at", now.UtcDateTime).Set("lifted_reason", reason).Set("lifted_source", source), cancellationToken: ct);
-        }
 
         // Their identifiers: what the lifted records banned, and what the account has now.
         var identifiers = lifted.SelectMany(r => IdentifiersOf(r).Known())
-            .Concat(account is null ? [(BanKind.Player, player)] : BanIdentifiers.OfPlayer(account).Known())
-            .Select(k => (k.Kind, Value: BanService.Canonical(k.Kind, k.Value))).Distinct().ToList();
+            .Concat(account is null ? [(BanKind.Player, player)] : BanIdentifiers.OfPlayer(account).Known());
+        string name = account?.GetValue("name", "").AsString ?? "";
+        var result = await ReleaseAsync(mongo, redis, player, name, lifted, identifiers, reason, source, ct);
+        if (redis is not null)
+        {
+            await redis.PublishAsync(RedisChannel.Literal(BannedPlayers.ChangedChannel), BanEvent.Lifted(player).ToString());
+        }
+
+        return result;
+    }
+
+    public async Task<BanIdLiftResult?> LiftBanAsync(string banId, string reason, string source, CancellationToken ct = default)
+    {
+        if (services.GetService<IMongoDatabase>() is not { } mongo)
+        {
+            return null;
+        }
+
+        if (!Guid.TryParseExact(banId.Trim(), "D", out var parsed))
+        {
+            return new BanIdLiftResult(null, false, null);
+        }
+
+        var record = await mongo.GetCollection<BsonDocument>(Collection).Find(Builders<BsonDocument>.Filter.Eq("ban_id", parsed.ToString())).FirstOrDefaultAsync(ct);
+        if (record is null)
+        {
+            return new BanIdLiftResult(null, false, null);
+        }
+
+        if (record.GetValue("lifted_at", BsonNull.Value) is { IsBsonNull: false } liftedAt)
+        {
+            return new BanIdLiftResult(null, true, liftedAt.IsValidDateTime ? liftedAt.ToUniversalTime() : DateTime.MinValue);
+        }
+
+        var redis = services.GetService<IConnectionMultiplexer>()?.GetDatabase();
+        string player = Str(record.GetValue("player", BsonNull.Value) as BsonDocument, "id");
+        var account = ObjectId.TryParse(player, out var id)
+            ? await mongo.GetCollection<BsonDocument>(PlayerRecord.Collection).Find(new BsonDocument("_id", id)).FirstOrDefaultAsync(ct)
+            : null;
+        string name = account?.GetValue("name", "").AsString is { Length: > 0 } current ? current : Str(record.GetValue("player", BsonNull.Value) as BsonDocument, "name_at_ban");
+        // Only what this record banned: the player's other bans keep theirs, and the account's newer identifiers were never banned by it.
+        var result = await ReleaseAsync(mongo, redis, player, name, [record], IdentifiersOf(record).Known(), reason, source, ct);
+        if (result.LiftedBans.Count == 0)
+        {
+            // Lifted by someone else a moment ago.
+            var now = await mongo.GetCollection<BsonDocument>(Collection).Find(Builders<BsonDocument>.Filter.Eq("ban_id", parsed.ToString())).FirstOrDefaultAsync(ct);
+            return new BanIdLiftResult(null, true, now?.GetValue("lifted_at", BsonNull.Value) is { IsValidDateTime: true } at ? at.ToUniversalTime() : DateTime.MinValue);
+        }
+
+        if (redis is not null)
+        {
+            // Every service forgets the player only when the player id itself is let through; else the caches just reread.
+            var change = result.NoLongerBanned.Contains($"{BanKind.Player} {BanService.Canonical(BanKind.Player, player)}") ? BanEvent.Lifted(player) : BanEvent.Loaded;
+            await redis.PublishAsync(RedisChannel.Literal(BannedPlayers.ChangedChannel), change.ToString());
+        }
+
+        return new BanIdLiftResult(result, true, null);
+    }
+
+    // The shared part of a lift of ban records: marks the still-active ones among them lifted, then lets through each
+    // identifier no other active ban holds (in that order, or a record would hold its own identifiers), and records it
+    // in the trail and the log. The event to publish is the caller's.
+    private async Task<LiftResult> ReleaseAsync(IMongoDatabase mongo, IDatabase? redis, string player, string name, IReadOnlyList<BsonDocument> records,
+        IEnumerable<(BanKind Kind, string Value)> identifiers, string reason, string source, CancellationToken ct)
+    {
+        var collection = mongo.GetCollection<BsonDocument>(Collection);
+        var now = time.GetUtcNow();
+        var lifted = new List<BsonDocument>();
+        foreach (var record in records)
+        {
+            var result = await collection.UpdateOneAsync(BanStore.Active & Builders<BsonDocument>.Filter.Eq("_id", record["_id"]),
+                Builders<BsonDocument>.Update.Set("lifted_at", now.UtcDateTime).Set("lifted_reason", reason).Set("lifted_source", source), cancellationToken: ct);
+            if (result.ModifiedCount > 0)
+            {
+                lifted.Add(record);
+            }
+        }
+
+        if (lifted.Count == 0 && records.Count > 0)
+        {
+            return new LiftResult(player, name, [], [], []);
+        }
+
         var noLonger = new List<string>();
         var still = new List<string>();
-        foreach (var (kind, value) in identifiers)
+        foreach (var (kind, value) in identifiers.Select(k => (k.Kind, Value: BanService.Canonical(k.Kind, k.Value))).Distinct().ToList())
         {
             string label = $"{kind} {value}";
             if (await HolderAsync(mongo, kind, value, ct) is { } holder)
@@ -214,12 +301,6 @@ internal sealed class PersonBans(IServiceProvider services, IOptionsMonitor<BanS
             }
         }
 
-        if (redis is not null)
-        {
-            await redis.PublishAsync(RedisChannel.Literal(BannedPlayers.ChangedChannel), BanEvent.Lifted(player).ToString());
-        }
-
-        string name = account?.GetValue("name", "").AsString ?? "";
         var banIds = lifted.Select(r => r.GetValue("ban_id", "").AsString).ToList();
         if (settings.CurrentValue.AutoBansFile is { Length: > 0 } file)
         {
@@ -384,7 +465,7 @@ internal sealed class PersonBans(IServiceProvider services, IOptionsMonitor<BanS
     }
 
     // The single-value kinds that ban an identifier of this kind: its own, and the older any-identifier "id" but for an IP.
-    private static string[] ValueKinds(BanKind kind) => kind is BanKind.Ip or BanKind.Player ? [BanStore.ValueKind(kind)] : [BanStore.ValueKind(kind), "id"];
+    internal static string[] ValueKinds(BanKind kind) => kind is BanKind.Ip or BanKind.Player ? [BanStore.ValueKind(kind)] : [BanStore.ValueKind(kind), "id"];
 
     /// <summary>The identifier kind of a single value's kind; null for an IP block or an any-identifier entry.</summary>
     internal static BanKind? KindOf(string valueKind) => valueKind switch
@@ -428,5 +509,5 @@ internal sealed class PersonBans(IServiceProvider services, IOptionsMonitor<BanS
         { "disconnected", r.Disconnected },
     };
 
-    private static string Str(BsonDocument? doc, string field) => doc is not null && doc.TryGetValue(field, out var v) && v.IsString ? v.AsString : "";
+    internal static string Str(BsonDocument? doc, string field) => doc is not null && doc.TryGetValue(field, out var v) && v.IsString ? v.AsString : "";
 }

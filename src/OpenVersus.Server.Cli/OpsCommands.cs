@@ -517,8 +517,8 @@ public sealed class BansLiftSettings : ConnectionSettings
 {
     protected override string DefaultService => "access";
 
-    [CommandArgument(0, "<KIND|WHO>")]
-    [Description("The value's kind (ip, cidr, steam, epic, hardware, install, device, id); with --all, the player (anything `player show` takes, or a player id).")]
+    [CommandArgument(0, "<KIND|WHO|BANID>")]
+    [Description("The value's kind (ip, cidr, steam, epic, hardware, install, device, id); with --all, the player (anything `player show` takes, or a player id); alone, a person ban's id (as `bans show` lists it): that one ban is lifted.")]
     public string Target { get; set; } = "";
 
     [CommandArgument(1, "[VALUE]")]
@@ -535,8 +535,12 @@ public sealed class BansLiftSettings : ConnectionSettings
 
     public override ValidationResult Validate() =>
         base.Validate() is { Successful: false } connection ? connection
-        : All == (Value is not null) ? ValidationResult.Error("give a kind and a value, or --all and a player (not both)")
+        : All && Value is not null ? ValidationResult.Error("give a kind and a value, a ban id, or --all and a player (not both)")
+        : !All && Value is null && !IsBanId(Target) ? ValidationResult.Error("give a kind and a value, a ban id, or --all and a player")
         : ValidationResult.Success();
+
+    /// <summary>A person ban's id: a Guid in its dashed form (32 bare hex digits are an Epic or install id).</summary>
+    internal static bool IsBanId(string text) => Guid.TryParseExact(text.Trim(), "D", out _);
 }
 
 public sealed class BansLiftCommand : AsyncCommand<BansLiftSettings>
@@ -551,6 +555,11 @@ public sealed class BansLiftCommand : AsyncCommand<BansLiftSettings>
     protected override async Task<int> ExecuteAsync(CommandContext context, BansLiftSettings settings, CancellationToken cancellation)
     {
         using var client = ControlClient.For(settings);
+        if (!settings.All && settings.Value is null)
+        {
+            return OvsCtl.Report(_console, settings, await client.LiftBanIdAsync(settings.Target.Trim(), settings.Reason), u => PlayerUnbanCommand.ShowLift(_console, u));
+        }
+
         var reply = settings.All ? await client.LiftBansOfAsync(settings.Target, settings.Reason) : await client.LiftBanAsync(settings.Target, settings.Value!, settings.Reason);
         // Markup only in the format string: what is interpolated is escaped, markup included.
         return OvsCtl.Report(_console, settings, reply, l =>
@@ -592,24 +601,28 @@ public sealed class PlayerUnbanCommand : AsyncCommand<PlayerBanSettings>
     {
         using var client = ControlClient.For(settings);
         // Markup only in the format string: what is interpolated is escaped, markup included.
-        return OvsCtl.Report(_console, settings, await client.UnbanAsync(settings.Who, settings.Reason), u =>
+        return OvsCtl.Report(_console, settings, await client.UnbanAsync(settings.Who, settings.Reason), u => ShowLift(_console, u));
+    }
+
+    /// <summary>A lift of ban records: what was lifted, what is no longer banned, and what still is and why.</summary>
+    internal static void ShowLift(IAnsiConsole console, UnbanView u)
+    {
+        // Markup only in the format string: what is interpolated is escaped, markup included.
+        console.MarkupLineInterpolated($"[bold]{u.Name}[/] ({u.Id}): {u.LiftedBans.Count} ban record(s) lifted.");
+        foreach (string identifier in u.NoLongerBanned)
         {
-            _console.MarkupLineInterpolated($"[bold]{u.Name}[/] ({u.Id}): {u.LiftedBans.Count} ban record(s) lifted.");
-            foreach (string identifier in u.NoLongerBanned)
-            {
-                _console.MarkupLineInterpolated($"  [green]no longer banned[/] {identifier}");
-            }
+            console.MarkupLineInterpolated($"  [green]no longer banned[/] {identifier}");
+        }
 
-            foreach (string identifier in u.StillBanned)
-            {
-                _console.MarkupLineInterpolated($"  [red]still banned[/] {identifier}");
-            }
+        foreach (string identifier in u.StillBanned)
+        {
+            console.MarkupLineInterpolated($"  [red]still banned[/] {identifier}");
+        }
 
-            if (u.StillBanned.Any(s => s.Contains("ovsctl bans lift", StringComparison.Ordinal)))
-            {
-                _console.MarkupLineInterpolated($"Their ban file entries: one at a time as shown, or all at once with [bold]ovsctl bans lift --all {u.Id}[/].");
-            }
-        });
+        if (u.StillBanned.Any(s => s.Contains("ovsctl bans lift", StringComparison.Ordinal)))
+        {
+            console.MarkupLineInterpolated($"Their ban file entries: one at a time as shown, or all at once with [bold]ovsctl bans lift --all {u.Id}[/].");
+        }
     }
 }
 

@@ -359,8 +359,31 @@ internal static class BanStore
         return inserted;
     }
 
+    /// <summary>Every Redis set a ban is kept in (each kind's, the any-identifier one, the blocks, the player ids).</summary>
+    public static readonly string[] Keys =
+        [BanService.IpKey, BanService.CidrKey, BanService.IdKey, BanService.Key(BanKind.Steam), BanService.Key(BanKind.Epic), BanService.Key(BanKind.Hardware),
+         BanService.Key(BanKind.Install), BanService.Key(BanKind.Device), BannedPlayers.Key];
+
     /// <summary>Adds every active value (bans, and every identifier of each active person record) to the Redis sets. Only adds; the number added.</summary>
     public static async Task<long> LoadAsync(IMongoDatabase mongo, IDatabase redis, ILogger log, CancellationToken ct)
+    {
+        var byKey = await ExpectedAsync(mongo, ct);
+        long added = 0;
+        foreach (var (key, values) in byKey)
+        {
+            added += await redis.SetAddAsync(key, [.. values]);
+        }
+
+        if (added > 0)
+        {
+            log.LogInformation("Loaded bans into Redis: {Added} added ({Counts})", added, string.Join(", ", byKey.Select(c => $"{c.Key} {c.Value.Count}")));
+        }
+
+        return added;
+    }
+
+    /// <summary>What the Redis sets should hold, by key: every active value (bans) and every identifier of each active person record.</summary>
+    public static async Task<Dictionary<string, HashSet<RedisValue>>> ExpectedAsync(IMongoDatabase mongo, CancellationToken ct)
     {
         var byKey = new Dictionary<string, HashSet<RedisValue>>();
         void Add(string? key, string value)
@@ -393,18 +416,7 @@ internal static class BanStore
             }, ct);
         }
 
-        long added = 0;
-        foreach (var (key, values) in byKey)
-        {
-            added += await redis.SetAddAsync(key, [.. values]);
-        }
-
-        if (added > 0)
-        {
-            log.LogInformation("Loaded bans into Redis: {Added} added ({Counts})", added, string.Join(", ", byKey.Select(c => $"{c.Key} {c.Value.Count}")));
-        }
-
-        return added;
+        return byKey;
     }
 
     /// <summary>Where an active ban of a value came from: the file it was imported from, or the ban record's id.</summary>

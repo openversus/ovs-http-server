@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using Microsoft.AspNetCore.Builder;
@@ -154,6 +155,25 @@ public static class ControlApi
             ToResult(await ops.LiftBanValueAsync(kind, value, await new StreamReader(request.Body).ReadToEndAsync())));
         control.MapPost("/ops/bans/lift-all/{who}", async (string who, HttpRequest request, IOpsService ops) =>
             ToResult(await ops.LiftBanValuesOfAsync(who, await new StreamReader(request.Body).ReadToEndAsync())));
+        // The bans, read: everything in the query (a block holds a slash); since is a UTC time.
+        control.MapGet("/ops/bans", async (string? query, string? state, string? source, string? kind, string? since, int? limit, IOpsService ops) =>
+        {
+            DateTime? from = null;
+            if (!string.IsNullOrWhiteSpace(since))
+            {
+                if (!DateTime.TryParse(since, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var parsed))
+                {
+                    return Results.BadRequest(new { error = $"since must be a time, not '{since}'" });
+                }
+
+                from = parsed;
+            }
+
+            return ToResult(await ops.BansAsync(query, state, source, kind, from, limit ?? 50));
+        });
+        control.MapGet("/ops/bans/stats", async (IOpsService ops) => ToResult(await ops.BanStatsAsync()));
+        control.MapPost("/ops/bans/{banId}/lift", async (string banId, HttpRequest request, IOpsService ops) =>
+            ToResult(await ops.LiftBanByIdAsync(banId, await new StreamReader(request.Body).ReadToEndAsync())));
         // The season's rating reset: a dry run unless apply=true.
         control.MapPost("/ops/ranked/floor-reset", async (bool? apply, int? minSets, IOpsService ops) =>
             ToResult(await ops.RankedFloorResetAsync(apply == true, minSets ?? 10)));

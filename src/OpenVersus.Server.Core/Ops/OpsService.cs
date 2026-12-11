@@ -162,6 +162,19 @@ public interface IOpsService
     /// <summary>Lifts every single ban value (a ban file's entry) that is one of a player's identifiers.</summary>
     Task<ControlResult<BanLiftView>> LiftBanValuesOfAsync(string who, string reason);
 
+    /// <summary>
+    /// Without a query: the bans (person bans and single values), newest first, filtered (state active, lifted or all;
+    /// source; kind, "person" for person bans; since), at most <paramref name="limit"/> (0: all). With one: a ban id's
+    /// ban, else every ban the query matches as a player, as any identifier, or (an IPv4) inside a block.
+    /// </summary>
+    Task<ControlResult<BanListView>> BansAsync(string? query, string? state, string? source, string? kind, DateTime? since, int limit);
+
+    /// <summary>The bans counted by source and kind, active and lifted, and each Redis ban set against what Mongo says it should hold.</summary>
+    Task<ControlResult<BanStatsView>> BanStatsAsync();
+
+    /// <summary>Lifts one person ban by its ban id (source manual); the player's other bans stay.</summary>
+    Task<ControlResult<UnbanView>> LiftBanByIdAsync(string banId, string reason);
+
     /// <summary>The season's rating reset (Leaderboards.RankedFloorReset): every rating to the bottom of its tier; written only with <paramref name="apply"/>.</summary>
     Task<ControlResult<RankedFloorResetView>> RankedFloorResetAsync(bool apply, int minSets);
 
@@ -170,7 +183,7 @@ public interface IOpsService
     Task<ControlResult<Inventory.AssetRetirementView>> RetireAssetAsync(string asset, string? replaceWith, string? equip, bool apply, bool search = false);
 }
 
-internal sealed class OpsService : IOpsService
+internal sealed partial class OpsService : IOpsService
 {
     public static readonly string[] Queues = ["1v1", "2v2"];
     private const int MaxNameLength = 24;

@@ -99,6 +99,40 @@ public sealed class P2PTests
         Assert.Equal(0, asked);
     }
 
+    [Theory]
+    // Rollback:P2PMaxPlayers (2026-12-07, Tuggernuts: P2P off "for just 2s"): with 2, a 1v1 (a bot one too) stays P2P and a
+    // 2v2 or a four-player free-for-all, bots counted, goes to a rollback server; spectators do not count; 0 is no limit.
+    [InlineData("""[{"playerId":"a"},{"playerId":"b"}]""", 2, true)]
+    [InlineData("""[{"playerId":"a"},{"playerId":"bot","isBot":true}]""", 2, true)]
+    [InlineData("""[{"playerId":"a"},{"playerId":"b"},{"playerId":"s","isSpectator":true}]""", 2, true)]
+    [InlineData("""[{"playerId":"a"},{"playerId":"b"},{"playerId":"c"},{"playerId":"d"}]""", 2, false)]
+    [InlineData("""[{"playerId":"a"},{"playerId":"b"},{"isBot":true},{"isBot":true}]""", 2, false)]
+    [InlineData("""[{"playerId":"a"},{"playerId":"b"},{"playerId":"c"}]""", 2, false)]
+    [InlineData("""[{"playerId":"a"},{"playerId":"b"},{"playerId":"c"},{"playerId":"d"}]""", 4, true)]
+    [InlineData("""[{"playerId":"a"},{"playerId":"b"},{"playerId":"c"},{"playerId":"d"}]""", 0, true)]
+    [InlineData("""[{"playerId":"a"},{"playerId":"b"},{"playerId":"c"},{"playerId":"d"}]""", -1, true)]
+    public void P2PMaxPlayersSendsBiggerMatchesToARollbackServer(string players, int maxPlayers, bool p2p)
+    {
+        var notification = new JsonObject { ["players"] = JsonNode.Parse(players) };
+        Assert.Equal(p2p, P2P.Mark(notification, enabled: true, hasNode: _ => true, maxPlayers));
+        Assert.Equal(p2p, notification["p2p"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    // A match over the limit asks about no node: it is a server match whatever its players have.
+    public void NodesAreNotAskedAboutForAMatchOverTheLimit()
+    {
+        int asked = 0;
+        bool HasNode(string _)
+        {
+            asked++;
+            return true;
+        }
+
+        Assert.False(P2P.Mark(new JsonObject { ["players"] = JsonNode.Parse("""[{"playerId":"a"},{"playerId":"b"},{"playerId":"c"},{"playerId":"d"}]""") }, enabled: true, HasNode, maxPlayers: 2));
+        Assert.Equal(0, asked);
+    }
+
     [Fact]
     public void HumansArePlayersAndSpectatorsButNotBots() =>
         Assert.Equal(["a", "s", ""], P2P.Humans(JsonNode.Parse("""[{"playerId":"a"},{"playerId":"b","isBot":true},{"playerId":"s","isSpectator":true},{}]""")!.AsArray()));

@@ -1,0 +1,20 @@
+{
+  "slug": "openversus-ranked-keyart",
+  "name": "openversus_ranked_keyart",
+  "created_at": {
+    "_hydra_unix_date": 1796083200
+  },
+  "updated_at": {
+    "_hydra_unix_date": 1796083200
+  },
+  "s3_object_id": "openversus/openversus-ranked-keyart.png",
+  "auto_sync": true,
+  "file_size": 633988,
+  "file_type": "image/png",
+  "filename": "openversus-ranked-keyart.png",
+  "md5_checksum": "3525c4b917dbd4e23e0b7a31daa5f122",
+  "auth_exempt": true,
+  "data": {},
+  "id": "68c3f0000000000000000005",
+  "download_url": "{{assets}}carousel/openversus-ranked-keyart.png"
+}

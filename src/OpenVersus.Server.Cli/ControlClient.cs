@@ -205,6 +205,15 @@ public sealed class ControlClient : IDisposable
     public Task<ControlReply<BanLiftView>> LiftBansOfAsync(string who, string reason) =>
         SendAsync<BanLiftView>(HttpMethod.Post, $"/control/ops/bans/lift-all/{Uri.EscapeDataString(who)}", new StringContent(reason));
 
+    public Task<ControlReply<BanListView>> BansAsync(string? query, string state, string? source, string? kind, DateTime? since, int limit) =>
+        SendAsync<BanListView>(HttpMethod.Get, $"/control/ops/bans?query={Uri.EscapeDataString(query ?? "")}&state={state}&source={Uri.EscapeDataString(source ?? "")}"
+            + $"&kind={Uri.EscapeDataString(kind ?? "")}&since={(since is { } s ? Uri.EscapeDataString(s.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture)) : "")}&limit={limit}");
+
+    public Task<ControlReply<BanStatsView>> BanStatsAsync() => SendAsync<BanStatsView>(HttpMethod.Get, "/control/ops/bans/stats");
+
+    public Task<ControlReply<UnbanView>> LiftBanIdAsync(string banId, string reason) =>
+        SendAsync<UnbanView>(HttpMethod.Post, $"/control/ops/bans/{Uri.EscapeDataString(banId)}/lift", new StringContent(reason));
+
     public Task<ControlReply<UnbanView>> UnbanAsync(string who, string reason) =>
         SendAsync<UnbanView>(HttpMethod.Post, $"/control/ops/players/{Uri.EscapeDataString(who)}/unban", new StringContent(reason));
 

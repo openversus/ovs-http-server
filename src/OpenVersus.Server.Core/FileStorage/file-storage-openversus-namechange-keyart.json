@@ -1,0 +1,20 @@
+{
+  "slug": "openversus-namechange-keyart",
+  "name": "openversus_namechange_keyart",
+  "created_at": {
+    "_hydra_unix_date": 1796083200
+  },
+  "updated_at": {
+    "_hydra_unix_date": 1796083200
+  },
+  "s3_object_id": "openversus/openversus-namechange-keyart.png",
+  "auto_sync": true,
+  "file_size": 779739,
+  "file_type": "image/png",
+  "filename": "openversus-namechange-keyart.png",
+  "md5_checksum": "aac8e22d786b9e6004af081189f2cc07",
+  "auth_exempt": true,
+  "data": {},
+  "id": "68c3f0000000000000000007",
+  "download_url": "{{assets}}carousel/openversus-namechange-keyart.png"
+}

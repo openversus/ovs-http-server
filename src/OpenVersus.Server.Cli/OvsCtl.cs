@@ -71,9 +71,14 @@ public static class OvsCtl
             });
             config.AddBranch("bans", bans =>
             {
-                bans.SetDescription("Single ban values: the ban files' entries, as imported into Mongo (a person's bans are `player ban` and `player unban`). Asks the access service by default.");
-                bans.AddCommand<BansLiftCommand>("lift").WithDescription("Lift one value (ip, cidr, steam, epic, hardware, install, device or id), or with --all every value that is one of a player's identifiers. The entry is kept, marked lifted: the import does not bring it back, and its line can stay in the file.")
-                    .WithExample("bans", "lift", "steam", "76561198000000000", "--reason", "a false positive").WithExample("bans", "lift", "--all", "SomePlayer");
+                bans.SetDescription("Every ban: person bans (one record per ban the services made, every identifier of the person; made and lifted with `player ban` and `player unban`) and single values (the ban files' entries, as imported into Mongo). Asks the access service by default.");
+                bans.AddCommand<BansShowCommand>("show").WithAlias("list").WithDescription("Without a query, the bans, newest first: active only unless --lifted or --all; --source, --kind, --since, --limit (default 50, 0 for all). With one (a ban id, a player, any identifier, an IP inside a block), every ban it matches and why, each in full; for a player, whether a ban stops them right now.")
+                    .WithExample("bans", "show").WithExample("bans", "list", "--source", "login", "--since", "7d").WithExample("bans", "show", "SomePlayer", "--all")
+                    .WithExample("bans", "show", "76561198000000000").WithExample("bans", "show", "203.0.113.7");
+                bans.AddCommand<BansStatsCommand>("stats").WithDescription("The bans counted by source and by kind, active and lifted, and each Redis ban set against what Mongo says it should hold: extra values (in Redis, no active ban) and missing ones.");
+                bans.AddCommand<BansLiftCommand>("lift").WithDescription("Lift one value (ip, cidr, steam, epic, hardware, install, device or id), or with --all every value that is one of a player's identifiers, or one person ban by its ban id (the player's other bans stay). The entry or record is kept, marked lifted: the import does not bring it back, and its line can stay in the file. Each identifier no other active ban holds is let through.")
+                    .WithExample("bans", "lift", "steam", "76561198000000000", "--reason", "a false positive").WithExample("bans", "lift", "--all", "SomePlayer")
+                    .WithExample("bans", "lift", "0f8fad5b-d9cb-469f-a165-70867728950e", "--reason", "a false positive");
             });
             config.AddBranch("settings", settings =>
             {

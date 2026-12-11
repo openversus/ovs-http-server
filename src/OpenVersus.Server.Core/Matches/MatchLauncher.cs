@@ -71,6 +71,10 @@ public sealed class RollbackSettings
     [Description("Every match with a human player (any mode, bots and spectators included) runs P2P, on the players' own nodes, with no rollback server unless their nodes report that no direct path opened (P2P_ROLLBACK).")]
     public bool P2P { get; set; }
 
+    [Description("With P2P on, the most players (humans and bots, not spectators) a match may have and still run P2P; a bigger one (a 2v2 or a four-player free-for-all when 2) runs on a rollback server. 0: no limit, every eligible match runs P2P (P2P_MAX_PLAYERS).")]
+    [Range(0, 16)]
+    public int P2PMaxPlayers { get; set; }
+
     [Description("The address the players' P2P nodes are sent to for a relay when no direct path opened: /ovs_p2p_failed answers it with the match's rollback port (UDP_SERVER_IP). Empty: the nodes are named no relay, and such a match times out.")]
     public string UdpServerIp { get; set; } = "";
 
@@ -287,7 +291,7 @@ internal sealed class MatchLauncher(IServiceProvider services, IOptionsMonitor<R
 
         // As the TS server's redisOnGameplayConfigNotified, which every match config passes through: P2P decided once.
         // A P2P match keeps its port for the relay, deployed only if its nodes find no direct path (/ovs_p2p_failed).
-        bool p2p = await P2P.MarkAsync(redis, notification, rollback.P2P, log);
+        bool p2p = await P2P.MarkAsync(redis, notification, rollback.P2P, log, rollback.P2PMaxPlayers);
         if (!p2p)
         {
             DeployIfOnDemand(rollbackPort, matchId);

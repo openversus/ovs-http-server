@@ -36,6 +36,7 @@ GET	/arenas/{id}/instances	http
 GET	/arenas/{id}/instances/{instance}/participants/{participant}	http
 GET	/assets/openversus-update-required-keyart.png	web
 GET	/assets/openversus-update-required-thumbnail.png	web
+GET	/assets/carousel/{file}	web
 PUT	/batch	http
 GET	/clans/{id}/{sub}	http
 GET	/commerce/catalog/{id}/products	http
@@ -97,6 +98,8 @@ POST	/ovs/friends/request	social
 PUT	/ovs/friends/send-request/{targetId}	social
 DELETE	/ovs/friends/{friendId}	social
 GET	/ovs/notifications	web
+GET	/ovs/squad	web
+POST	/ovs/squad/picks	web
 POST	/ovs_end_match	matchflow
 POST	/ovs_match_inputs	matchflow
 POST	/ovs_match_started	matchflow

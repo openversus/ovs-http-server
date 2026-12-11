@@ -605,6 +605,13 @@ internal sealed class MatchmakingWorker(IServiceProvider services, IMatchLaunche
                 notification[key] = value?.DeepClone();
             }
 
+            // A normal match (the Casual lists, 2026-11-06: the game's normal 1v1 and 2v2), listed by ovsctl and the
+            // website's live matches as one, where a custom lobby's game (isCustomGame too) is not.
+            if (testingGrounds is null)
+            {
+                notification["ovsQueue"] = "normal";
+            }
+
             notification["gameplayConfigOverride"] = Matches.BotDefaults.UnrankedConfigOverride();
         }
 
@@ -613,6 +620,18 @@ internal sealed class MatchmakingWorker(IServiceProvider services, IMatchLaunche
             // FFA's mutators (Ffa:Mutators, Beta Speed by default): the match stays last man standing; GameplayConfigs puts
             // worldBuffs in its config's WorldBuffs, and the rollback registry gives it its tick_rate from them.
             notification["worldBuffs"] = FfaSchedule.WorldBuffs(ffa.CurrentValue);
+        }
+
+        if (testingGrounds is null && ModeRules.MutatorsOf(ModeRules.Of(services), queue) is { Length: > 0 })
+        {
+            // The regular queues' mutators (ModeRules.cs: normal's Shield HP; ranked's Testing Grounds rules), the match
+            // unranked or rated as its list is; 2v2 ranked with Individual Stocks played to twice Ranked2v2Lives ringouts.
+            var modes = ModeRules.Of(services);
+            notification["worldBuffs"] = ModeRules.WorldBuffs(modes, queue);
+            if (ModeRules.RingoutsOf(modes, queue) is { } modeRingouts)
+            {
+                notification["customNumRingouts"] = modeRingouts;
+            }
         }
 
         if (testingGrounds is not null)
@@ -630,7 +649,7 @@ internal sealed class MatchmakingWorker(IServiceProvider services, IMatchLaunche
         }
 
         // As the TS worker's markP2P: a P2P match gets no rollback server unless its nodes find no direct path.
-        bool p2p = await Matches.P2P.MarkAsync(redis, notification, rollback.CurrentValue.P2P, log);
+        bool p2p = await Matches.P2P.MarkAsync(redis, notification, rollback.CurrentValue.P2P, log, rollback.CurrentValue.P2PMaxPlayers);
         if (!p2p)
         {
             launcher.DeployIfOnDemand(port, matchId);
@@ -652,6 +671,8 @@ internal sealed class MatchmakingWorker(IServiceProvider services, IMatchLaunche
                 ["gamesPlayed"] = 0,
                 ["scores"] = new JsonArray(0, 0),
                 ["checkins"] = new JsonArray(),
+                // Game 1's rules (its mutators and ringouts), so games 2 and 3 play the same ones (RankedSets.NextGameAsync).
+                ["rules"] = Matches.RankedSets.GameRules(notification),
             }), s_setTtl);
             foreach (var id in ids)
             {
@@ -831,6 +852,7 @@ public static class MatchmakingHosting
         builder.AddSetting<MatchmakingPopulationSettings>("Matchmaking:Population");
         builder.AddSetting<FfaSettings>("Ffa");
         builder.AddSetting<TestingGroundsSettings>("TestingGrounds");
+        builder.AddSetting<ModeRulesSettings>("Modes");
         builder.AddSetting<TwosdaySettings>("Twosday");
         builder.Services.TryAddSingleton(TimeProvider.System);
         builder.Services.AddHostedService<MatchmakingWorker>();

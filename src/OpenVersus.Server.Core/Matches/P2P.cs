@@ -40,24 +40,46 @@ public static class P2P
             .Select(player => player?["playerId"] is JsonValue v && v.TryGetValue(out string? id) ? id : "");
 
     /// <summary>
-    /// Writes the notification's p2p and returns it: the switch, eligibility, and every human with a node
-    /// (<paramref name="hasNode"/>, asked only with the switch on and the match eligible).
+    /// The players who play in <paramref name="players"/> (humans and bots; spectators do not count): a 1v1 has 2, a 2v2
+    /// or a four-player free-for-all 4.
     /// </summary>
-    public static bool Mark(JsonObject notification, bool enabled, Func<string, bool> hasNode)
+    public static int Playing(JsonArray players) => players.Count(player => !Flag(player, "isSpectator"));
+
+    /// <summary>
+    /// Whether <paramref name="players"/> is too big a match for P2P: more players who play than
+    /// <paramref name="maxPlayers"/> (Rollback:P2PMaxPlayers); 0 or less is no limit.
+    /// </summary>
+    public static bool TooManyPlayers(JsonArray players, int maxPlayers) => maxPlayers > 0 && Playing(players) > maxPlayers;
+
+    /// <summary>
+    /// Writes the notification's p2p and returns it: the switch, eligibility, the size limit
+    /// (<paramref name="maxPlayers"/>, 0 for none), and every human with a node (<paramref name="hasNode"/>, asked only with
+    /// the switch on and the match eligible and within the limit).
+    /// </summary>
+    public static bool Mark(JsonObject notification, bool enabled, Func<string, bool> hasNode, int maxPlayers = 0)
     {
-        bool p2p = enabled && notification["players"] is JsonArray players && IsEligible(players) && Humans(players).All(hasNode);
+        bool p2p = enabled && notification["players"] is JsonArray players && IsEligible(players) && !TooManyPlayers(players, maxPlayers)
+            && Humans(players).All(hasNode);
         notification["p2p"] = p2p;
         return p2p;
     }
 
     /// <summary>
-    /// <see cref="Mark(JsonObject, bool, Func{string, bool})"/> with each human's node read from Redis (connections:{id}
-    /// nodePort above 0). An eligible match that runs on a rollback server for want of a node is logged with who has none.
+    /// <see cref="Mark(JsonObject, bool, Func{string, bool}, int)"/> with each human's node read from Redis (connections:{id}
+    /// nodePort above 0). An eligible match that runs on a rollback server for want of a node is logged with who has none,
+    /// and one over the size limit (<paramref name="maxPlayers"/>, Rollback:P2PMaxPlayers) with its size.
     /// </summary>
-    public static async Task<bool> MarkAsync(IDatabase redis, JsonObject notification, bool enabled, ILogger log)
+    public static async Task<bool> MarkAsync(IDatabase redis, JsonObject notification, bool enabled, ILogger log, int maxPlayers = 0)
     {
         var withNode = new HashSet<string>();
         var without = new List<string>();
+        if (enabled && notification["players"] is JsonArray sized && IsEligible(sized) && TooManyPlayers(sized, maxPlayers))
+        {
+            log.LogInformation("Match {Match} runs on a rollback server, not P2P: {Playing} players, over Rollback:P2PMaxPlayers {Max}",
+                (string?)notification["matchId"], Playing(sized), maxPlayers);
+            return Mark(notification, enabled, _ => false, maxPlayers);
+        }
+
         if (enabled && notification["players"] is JsonArray players && IsEligible(players))
         {
             foreach (string id in Humans(players).Distinct())
@@ -73,7 +95,7 @@ public static class P2P
             }
         }
 
-        bool p2p = Mark(notification, enabled, withNode.Contains);
+        bool p2p = Mark(notification, enabled, withNode.Contains, maxPlayers);
         if (without.Count > 0)
         {
             log.LogInformation("Match {Match} runs on a rollback server, not P2P: no rollback node reported by {Players}",

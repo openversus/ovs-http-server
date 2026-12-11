@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using OpenVersus.Server.Core.FileStorage;
 using OpenVersus.Server.Core.Static;
 using OpenVersus.Server.Http.Shared.Stubs;
 
@@ -35,6 +36,34 @@ public sealed class FileStorageEndpointTests(GameAppFactory factory) : IClassFix
         Assert.Equal(expected, (string?)records[0]!["download_url"]);
         Assert.Equal(expected.Replace("keyart", "thumbnail"), (string?)records[1]!["download_url"]);
         Assert.True(records.Count > 50);
+    }
+
+    [Fact]
+    // The carousel's art is this server's too: each record by its slug and in the list, at /assets/carousel/.
+    public async Task TheCarouselArtPointsAtThisServer()
+    {
+        using var list = await SendAsync(HttpMethod.Get, "http://game.example:8000/file_storage");
+        var records = JsonNode.Parse(await list.Content.ReadAsStringAsync())!.AsArray();
+        foreach (string slug in FileStorageResponses.CarouselSlugs)
+        {
+            string expected = $"http://game.example:8000/assets/carousel/{slug}.png";
+            using var record = await SendAsync(HttpMethod.Get, $"http://game.example:8000/file_storage/{slug}");
+            var body = JsonNode.Parse(await record.Content.ReadAsStringAsync())!;
+            Assert.Equal((slug, expected), ((string?)body["slug"], (string?)body["download_url"]));
+            Assert.Equal(expected, (string?)records.Single(r => (string?)r!["slug"] == slug)!["download_url"]);
+        }
+    }
+
+    [Fact]
+    // Every image a carousel entry names has a record of this server's own: the game shows no entry whose art it cannot sync.
+    public void EveryCarouselImageHasARecord()
+    {
+        using var stream = typeof(FileStorageResponses).Assembly.GetManifestResourceStream("OpenVersus.Server.Core.Calendar.calendar-events.json")!;
+        var events = JsonNode.Parse(stream)!["body"]!["Events"]!.AsArray();
+        var images = events.SelectMany(e => new[] { (string?)e!["data"]!["smallImage"], (string?)e!["data"]!["largeImage"] }).ToList();
+        Assert.NotEmpty(images);
+        Assert.All(images, image => Assert.Contains(image!, FileStorageResponses.OwnSlugs));
+        Assert.DoesNotContain(events, e => ((string?)e!["entry"]!["name"])!.Contains("Testing Grounds", StringComparison.Ordinal));
     }
 
     [Fact]

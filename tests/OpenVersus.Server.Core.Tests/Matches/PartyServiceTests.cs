@@ -394,8 +394,8 @@ public sealed class PartyServiceTests : IAsyncLifetime
         }
     }
 
-    // A login's new party lobby is in Lobbies:LoginMode (2v2 Testing Grounds by default) while that queue is open, and its
-    // answer says so; on FFA's day, when 2v2 Testing Grounds is closed, it is a 2v2 lobby.
+    // A login's new party lobby is in Lobbies:LoginMode, and its answer says so: 2v2 by default since 2026-11-06 (Testing
+    // Grounds is off, ranked plays its rules: Matchmaking/ModeRules.cs).
     [Fact]
     public async Task ALoginsNewPartyLobbyIsInTheLoginMode()
     {
@@ -406,9 +406,9 @@ public sealed class PartyServiceTests : IAsyncLifetime
 
         var wednesday = new Clock(DateTimeOffset.Parse("2026-10-07T18:00:00Z"));
         var answer = await Service(wednesday).CreatePartyLobbyAsync(Asking(Owner, "{}"));
-        Assert.Equal("evtq_2v2testinggrounds", (string?)answer["body"]!["lobby"]!["ModeString"]);
+        Assert.Equal("2v2", (string?)answer["body"]!["lobby"]!["ModeString"]);
         string lobby = (string)(await Db.StringGetAsync($"player_lobby:{Owner}"))!;
-        Assert.Equal("evtq_2v2testinggrounds", (string?)JsonNode.Parse(await LobbyJson(lobby))!["mode"]);
+        Assert.Equal("2v2", (string?)JsonNode.Parse(await LobbyJson(lobby))!["mode"]);
         await Db.KeyDeleteAsync([$"lobby:{lobby}", $"player_lobby:{Owner}"]);
 
         var saturday = new Clock(DateTimeOffset.Parse("2026-10-03T15:00:00Z"));

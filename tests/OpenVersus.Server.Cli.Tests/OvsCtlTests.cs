@@ -145,6 +145,18 @@ public sealed class OvsCtlTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData("--lifted", "bans", "show", "--lifted", "--all")]
+    [InlineData("--since", "bans", "list", "--since", "yesterday")]
+    [InlineData("ban id", "bans", "lift", "notaguid")]
+    [InlineData("ban id", "bans", "lift", "0123456789abcdef0123456789abcdef")]
+    public async Task BansCommandsRefuseWhatTheyCannotTake(string why, params string[] args)
+    {
+        var (exit, output) = await Run([.. args, "--port", Port]);
+        Assert.NotEqual(OvsCtl.Done, exit);
+        Assert.Contains(why, output);
+    }
+
+    [Theory]
     [InlineData("settings", "set", "Log:Level", "Loud", "--scope", "instance")]
     [InlineData("settings", "set", "Log:Level", "Debug")]
     [InlineData("settings", "set", "Control:Port", "5", "--scope", "instance")]
@@ -168,6 +180,12 @@ public sealed class OvsCtlTests : IAsyncLifetime
     [InlineData("ranked", "floor-reset", "--apply", "--min-sets", "5")]
     [InlineData("asset", "retire", "skin_gone")]
     [InlineData("asset", "retire", "skin_gone", "--replace-with", "profileicon_instead", "--equip", "skin_default", "--apply")]
+    [InlineData("bans", "show")]
+    [InlineData("bans", "list", "--lifted")]
+    [InlineData("bans", "list", "--since", "7d", "--source", "login", "--kind", "person")]
+    [InlineData("bans", "show", "someone", "--all")]
+    [InlineData("bans", "stats")]
+    [InlineData("bans", "lift", "0f8fad5b-d9cb-469f-a165-70867728950e")]
     public async Task OpsWithoutTheirDatabaseAreRefusedClearly(params string[] args)
     {
         // The test service has neither Redis nor Mongo.

@@ -221,6 +221,52 @@ public sealed class RankedSetsTests : IAsyncLifetime
     }
 
     [SkippableFact]
+    // Games 2 and 3 play game 1's rules, kept in the set: its mutators (Beta Speed sets the rollback's tick rate), its
+    // ringouts and its config override, as the matchmaker gave game 1.
+    public async Task TheNextGamePlaysGameOnesRules()
+    {
+        Skip.IfNot(Configured, "set OVS_TEST_REDIS and OVS_TEST_MONGO to run");
+        var rules = RankedSets.GameRules(new JsonObject
+        {
+            ["matchId"] = Set,
+            ["worldBuffs"] = new JsonArray("ovs_beta_speed", "ovs_shield_hp"),
+            ["customNumRingouts"] = 12,
+            ["gameplayConfigOverride"] = new JsonObject { ["a"] = 1 },
+        });
+        Assert.Equal("""{"worldBuffs":["ovs_beta_speed","ovs_shield_hp"],"customNumRingouts":12,"gameplayConfigOverride":{"a":1}}""", rules.ToJsonString());
+        await SeedAsync(gamesPlayed: 1, 1, 0, extra: new JsonObject { ["rules"] = rules });
+        var sets = Sets();
+
+        await sets.CheckinAsync(P1, Set);
+        await sets.CheckinAsync(P2, Set);
+        string game = (string?)await Db.StringGetAsync($"ranked_set_match:{Set}") ?? throw new Xunit.Sdk.XunitException("no next game");
+        _games.Add(game);
+
+        var config = (await JsonAsync(game))!;
+        Assert.Equal("""["ovs_beta_speed","ovs_shield_hp"]""", config["worldBuffs"]!.ToJsonString());
+        Assert.Equal(12, config["customNumRingouts"]!.GetValue<int>());
+        Assert.Equal("""{"a":1}""", config["gameplayConfigOverride"]!.ToJsonString());
+    }
+
+    [SkippableFact]
+    // A set written before its rules were kept: the next game takes the rated list's mode rules (ranked 1v1: Beta Speed, Shield HP).
+    public async Task ANextGameOfASetWithoutRulesTakesTheModesRules()
+    {
+        Skip.IfNot(Configured, "set OVS_TEST_REDIS and OVS_TEST_MONGO to run");
+        await SeedAsync(gamesPlayed: 1, 1, 0);
+        var sets = Sets();
+
+        await sets.CheckinAsync(P1, Set);
+        await sets.CheckinAsync(P2, Set);
+        string game = (string?)await Db.StringGetAsync($"ranked_set_match:{Set}") ?? throw new Xunit.Sdk.XunitException("no next game");
+        _games.Add(game);
+
+        var config = (await JsonAsync(game))!;
+        Assert.Equal("""["ovs_beta_speed","ovs_shield_hp"]""", config["worldBuffs"]!.ToJsonString());
+        Assert.False(config.ContainsKey("customNumRingouts"));
+    }
+
+    [SkippableFact]
     public async Task WhenAllHaveCheckedInTheNextGameIsMadeWithTheSameTeams()
     {
         Skip.IfNot(Configured, "set OVS_TEST_REDIS and OVS_TEST_MONGO to run");

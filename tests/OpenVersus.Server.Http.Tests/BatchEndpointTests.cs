@@ -119,6 +119,9 @@ public sealed class BatchEndpointTests(GameAppFactory factory) : IClassFixture<G
         Assert.Equal("kept", (string?)friends.Headers["x-custom"]);
         // The client's zstd capability header rides on the batch; every item inherits it (the hiss inside a login batch reads it).
         Assert.Equal("1", (string?)friends.Headers[HissZstd.Header]);
+        // A bodiless GET still goes as Hydra, or its owner answers JSON text the game cannot read (recent matches stayed empty).
+        Assert.All(router.Routed, r => Assert.Equal(HydraBodies.ContentType, (string?)r.Headers.ContentType));
+        Assert.Empty(friends.Body);
         var lobby = router.Routed.Single(r => r.Target == "/ssc/invoke/create_custom_game_lobby");
         Assert.Equal("1v1", (string)HydraDecoder.Decode(lobby.Body)!["Mode"]!);
     }

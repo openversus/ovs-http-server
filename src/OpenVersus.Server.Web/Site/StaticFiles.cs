@@ -49,12 +49,15 @@ public static class StaticFiles
             return;
         }
 
-        context.Response.ContentType = s_types.TryGetContentType(full, out string? type) ? type : "application/octet-stream";
+        string contentType = s_types.TryGetContentType(full, out string? type) ? type : "application/octet-stream";
         if (cacheControl is not null)
         {
             context.Response.Headers.CacheControl = cacheControl;
         }
 
-        await context.Response.SendFileAsync(full);
+        // With Range requests answered (206 and Content-Range), as the TS server's res.sendFile: the game's file storage
+        // sync downloads the carousel art in chunks and gives up on a reply without Content-Range, and the carousel then
+        // drops the news entry whose art it is.
+        await Results.File(full, contentType, enableRangeProcessing: true).ExecuteAsync(context);
     }
 }

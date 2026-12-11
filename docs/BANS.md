@@ -100,7 +100,26 @@ and Redis.
   present (IP blocks excepted: they cover others; an IP of theirs inside one is listed as still banned). A lifted entry
   is kept, marked lifted, so the import does not bring it back and its line can stay in the file.
 
+- `ovsctl bans lift <ban id> --reason "..."` lifts one person ban by its ban id (as `bans show` lists it); the player's
+  other bans stay. Each identifier that ban held is let through unless another active ban holds it (the player id too:
+  while another ban of theirs is active, they stay banned). A ban already lifted is refused with when it was lifted.
+
 `<who>` is anything `player show` takes, or a player id. Every lift is recorded in the trail.
+
+### Seeing the bans
+
+- `ovsctl bans show` (or `bans list`) lists the bans, person bans and single values together, newest first: active only
+  by default, `--lifted` only lifted ones, `--all` both. `--source` (as recorded: `login`, `namechange`, `sweep`,
+  `manual`, `file`), `--kind` (`person`, or a single value's kind), `--since` (`7d`, `12h`, `30m`, or a UTC date
+  `yyyy-MM-dd`) and `--limit` (default 50, `0` for all) narrow it.
+- `ovsctl bans show <query>` shows every ban the query matches, each in full, with what it matched through. The query's
+  type is not guessed: a ban id is that one ban (whatever its state); otherwise a player it names (their bans, every ban
+  on one of their identifiers past or present, and whether a ban stops them right now), the query itself as each kind of
+  identifier (so a Steam id from a ban file with no account shows up), and an IPv4 address inside a banned block. A
+  single value has no id of its own: its entry shows the `bans lift` command that lifts it.
+- `ovsctl bans stats` counts the bans by source and by kind, active and lifted, and compares each Redis ban set with
+  what Mongo says it should hold: extra values (in Redis, no active ban) and missing ones (an active ban not in Redis,
+  added back at the next load).
 
 ## Names
 

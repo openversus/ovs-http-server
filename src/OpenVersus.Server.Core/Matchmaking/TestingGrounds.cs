@@ -26,12 +26,27 @@ namespace OpenVersus.Server.Core.Matchmaking;
 // The hiss shows the open ones only (their feature toggles) and its Crc differs with every combination (CrcOffset), so a
 // client takes the new catalog at its next login; a request outside a queue's window is refused, and its queued tickets
 // are cancelled when it closes, as FFA's are.
+// Friendly Fire (Tuggernuts, 2026-11-13: ranked 2v2 dropped Individual Stocks and Friendly Fire, "i feel like we should keep
+// that a queue"; "Both every day"; "reuse TG"): with TestingGrounds:BesideFfa on (the default) 2v2 Testing Grounds is open
+// every day beside FFA, not in its place, under TestingGrounds:TwoVsTwoName ("Friendly Fire", its catalog name), and 1v1
+// Testing Grounds stays closed unless TestingGrounds:OneVsOneEnabled (ranked 1v1 plays its rules). The game mode screen
+// stacks the two event cards in its event slot.
 
 /// <summary>Testing Grounds settings.</summary>
 public sealed class TestingGroundsSettings
 {
     [Description("Testing Grounds (unranked matches with OpenVersus's mutators): 1v1 every day, 2v2 on the days not in Ffa:Days (while Ffa:WeekendOnly is on) and during Twosday, when 1v1 searches go to 2v2. Off: neither is ever open, and the menu shows FFA all week.")]
+    // Off 2026-11-06 to 2026-11-13 (ranked 1v1 and 2v2 took its rules); on again for Friendly Fire, its 2v2.
     public bool Enabled { get; set; } = true;
+
+    [Description("1v1 Testing Grounds: open every day while Testing Grounds is on. Off (the default since Friendly Fire, 2026-11-13): ranked 1v1 plays its rules, so only the 2v2 queue opens.")]
+    public bool OneVsOneEnabled { get; set; }
+
+    [Description("2v2 Testing Grounds (Friendly Fire) is open every day beside FFA, each with its own card, FFA keeping its own hours (Ffa:WeekendOnly). Off: it takes FFA's place on the days FFA is not and during Twosday, as before 2026-11-13.")]
+    public bool BesideFfa { get; set; } = true;
+
+    [Description("The name the game shows for 2v2 Testing Grounds (its catalog DisplayName); the mode card takes Friendly Fire's look by the word \"friendly\" in it. Empty: the game's own, \"2v2 Testing Grounds\".")]
+    public string TwoVsTwoName { get; set; } = "Friendly Fire";
 
     [Description("Open every day, FFA's days included (the menu then shows 2v2 Testing Grounds, not FFA): for testing, or an event. Off: on their days, and during Twosday.")]
     public bool AlwaysOpen { get; set; }
@@ -121,10 +136,13 @@ public static class TestingGrounds
         {
             (false, false, true) => 0,
             (false, false, false) => 50_000,
-            (false, true, _) => 75_000,
+            (false, true, false) => 75_000,
             (true, false, true) => 125_000,
-            (true, true, _) => 150_000,
+            (true, true, false) => 150_000,
             (true, false, false) => 175_000,
+            // 2v2 beside FFA (Friendly Fire, 2026-11-13).
+            (false, true, true) => 100_000,
+            (true, true, true) => 25_000,
         };
     }
 
@@ -136,6 +154,12 @@ public static class TestingGrounds
     /// </summary>
     public static Schedule ScheduleAt(DateTimeOffset now, TestingGroundsSettings settings, FfaSettings ffa, bool twosday = false)
     {
+        if (settings.BesideFfa)
+        {
+            // Friendly Fire: 2v2 every day, FFA on its own hours, 1v1 only while switched on.
+            return new Schedule(settings.Enabled && settings.OneVsOneEnabled, settings.Enabled && settings.TwoVsTwoEnabled, FfaSchedule.IsOpen(now, ffa, twosday));
+        }
+
         bool twoVsTwoOn = settings.Enabled && settings.TwoVsTwoEnabled;
         bool twoVsTwo = twoVsTwoOn && (settings.AlwaysOpen || twosday || !FfaSchedule.IsOpen(now, ffa));
         bool oneVsOne = settings.Enabled;
@@ -168,8 +192,15 @@ public static class TestingGrounds
     public static async Task<bool> IsOpenAsync(IServiceProvider services, DateTimeOffset now, Queue queue) => (await ScheduleAsync(services, now)).IsOpen(queue);
 
     /// <summary>What a player turned away is told: its days, and FFA's for 2v2.</summary>
-    public static string ScheduleText(Queue queue, FfaSettings ffa)
+    public static string ScheduleText(Queue queue, FfaSettings ffa, TestingGroundsSettings? settings = null)
     {
+        if (settings is { BesideFfa: true })
+        {
+            return queue == TwoVsTwo
+                ? $"{NameOf(settings)} is closed right now."
+                : "1v1 Testing Grounds is closed: ranked 1v1 plays its rules.";
+        }
+
         if (queue != TwoVsTwo)
         {
             return "1v1 Testing Grounds is open every day; during Twosday its searches go to 2v2 Testing Grounds.";
@@ -233,7 +264,12 @@ public static class TestingGrounds
     public static JsonObject ConfigOverride(TestingGroundsSettings settings) => ConfigOverride(settings, OneVsOne);
 
     /// <summary>The answer to a request outside the window: a Hydra action failure, HTTP 200, as FFA's.</summary>
-    public static JsonObject ClosedFailure(Queue queue, FfaSettings ffa) => Failure("testing_grounds_queue_closed", "QueueClosed", ScheduleText(queue, ffa));
+    public static JsonObject ClosedFailure(Queue queue, FfaSettings ffa, TestingGroundsSettings? settings = null) =>
+        Failure("testing_grounds_queue_closed", "QueueClosed", ScheduleText(queue, ffa, settings));
+
+    /// <summary>2v2's name for players: TestingGrounds:TwoVsTwoName, or the game's own.</summary>
+    public static string NameOf(TestingGroundsSettings settings) =>
+        string.IsNullOrWhiteSpace(settings.TwoVsTwoName) ? "2v2 Testing Grounds" : settings.TwoVsTwoName.Trim();
 
     /// <summary>The answer to a player whose game runs another Beta Speed (<see cref="WrongBetaSpeed"/>): restart the game to update.</summary>
     public static JsonObject BetaSpeedFailure() => Failure("testing_grounds_beta_speed_changed", "BetaSpeedChanged",
@@ -259,6 +295,9 @@ public static class TestingGrounds
             toggles[FfaEventQueue] = schedule.FfaTile;
             toggles[OneVsOne.EventQueue] = schedule.OneVsOne;
             toggles[TwoVsTwo.EventQueue] = schedule.TwoVsTwo;
+            // The game's Ranked column and its queues (2026-11-06, ModeRules.cs: ranked plays the Testing Grounds rules);
+            // the catalog had them off.
+            toggles["IsRankedQueueEnabled"] = true;
         }
 
         var queues = data?["event-queue-config"]?["_hydra_compressed"];
@@ -267,6 +306,12 @@ public static class TestingGrounds
             if (queues?[queue.EventQueue]?["data"] is JsonObject entry)
             {
                 entry["bAlwaysAvailable"] = schedule.IsOpen(queue);
+                // 2v2's name (Friendly Fire): its own string, so the game shows the server's text.
+                if (queue == TwoVsTwo && !string.IsNullOrWhiteSpace(settings.TwoVsTwoName))
+                {
+                    string name = NameOf(settings);
+                    entry["DisplayName"] = new JsonObject { ["localizations"] = new JsonObject { ["loc_" + name.Replace(' ', '_')] = name } };
+                }
             }
 
             // The queue's game mode requires the game's shields buff; its matches run our mutators instead (shields are on

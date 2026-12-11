@@ -307,6 +307,58 @@ public sealed class PersonBansTests : IAsyncLifetime
     }
 
     [SkippableFact]
+    public async Task ALiftByBanIdKeepsWhatThePlayersOtherBanHolds()
+    {
+        Skip.IfNot(Configured, "set OVS_TEST_REDIS and OVS_TEST_MONGO to run");
+        // Banned twice: the second time from another IP and install, the Steam, Epic and hardware ids the same.
+        var id = await SeedAsync("Twice");
+        string player = id.ToString(), newInstall = "fedcba9876543210fedcba9876543210";
+        var first = await Bans().BanAsync(new BanRequest(player, "banned by an administrator", "manual"));
+        await Players.UpdateOneAsync(new BsonDocument("_id", id), new BsonDocument("$set", new BsonDocument { { "account.current_ip", "198.51.100.50" }, { "installId", newInstall } }));
+        var second = await Bans().BanAsync(new BanRequest(player, "banned by an administrator", "manual"));
+        var heard = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var any = new SemaphoreSlim(0);
+        await _redis!.GetSubscriber().SubscribeAsync(RedisChannel.Literal(BannedPlayers.ChangedChannel), (_, v) =>
+        {
+            heard.Enqueue(v.ToString());
+            any.Release();
+        });
+
+        var lift = await Bans().LiftBanAsync(first!.BanId, "a false positive", "manual");
+
+        Assert.NotNull(lift);
+        Assert.True(lift.Found);
+        Assert.Equal([first.BanId], lift.Lift!.LiftedBans);
+        Assert.Equal(["Install " + Install, "Ip 198.51.100.41"], lift.Lift.NoLongerBanned.Order());
+        Assert.Contains(lift.Lift.StillBanned, s => s.StartsWith($"Player {player} (ban {second!.BanId}", StringComparison.Ordinal));
+        Assert.False(await Redis.SetContainsAsync(BanService.IpKey, "198.51.100.41"));
+        Assert.False(await Redis.SetContainsAsync("bans:install", Install));
+        Assert.True(await Redis.SetContainsAsync("bans:install", newInstall));
+        Assert.True(await Redis.SetContainsAsync(BanService.IpKey, "198.51.100.50"));
+        Assert.True(await Redis.SetContainsAsync("bans:steam", Steam));
+        Assert.True(await Redis.SetContainsAsync("bans:hardware", Hardware));
+        Assert.True(await Redis.SetContainsAsync(BannedPlayers.Key, player));
+        // The player is still banned: the caches reread, nobody forgets them.
+        Assert.True(await any.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal([BanEvent.Loaded.ToString()], heard);
+        Assert.Null((await Mongo.GetCollection<BsonDocument>(PersonBans.Collection).Find(new BsonDocument("ban_id", second!.BanId)).SingleAsync()).GetValue("lifted_at", BsonNull.Value) as BsonDateTime);
+
+        // Again: refused, with when it was lifted; an unknown id is not found.
+        var again = await Bans().LiftBanAsync(first.BanId, "again", "manual");
+        Assert.True(again!.Found);
+        Assert.Null(again.Lift);
+        Assert.NotNull(again.AlreadyLiftedAt);
+        Assert.False((await Bans().LiftBanAsync(Guid.NewGuid().ToString(), "nothing", "manual"))!.Found);
+
+        // The last one: the player id is let through, and every service forgets them.
+        var last = await Bans().LiftBanAsync(second.BanId, "a false positive", "manual");
+        Assert.Contains("Player " + player, last!.Lift!.NoLongerBanned);
+        Assert.False(await Redis.SetContainsAsync(BannedPlayers.Key, player));
+        Assert.True(await any.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(BanEvent.Lifted(player).ToString(), heard.Last());
+    }
+
+    [SkippableFact]
     public async Task ALiftOfAFileEntryLetsItThroughUnlessAnotherBanHoldsIt()
     {
         Skip.IfNot(Configured, "set OVS_TEST_REDIS and OVS_TEST_MONGO to run");

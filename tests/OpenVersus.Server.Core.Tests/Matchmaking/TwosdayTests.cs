@@ -80,11 +80,11 @@ public sealed class TwosdayTests
     public void TestingGroundsStaysOpenForTwosday()
     {
         var tuesdayEvening = DateTimeOffset.Parse("2026-10-06T20:00:00Z");
-        var weekendFfa = new FfaSettings { Days = "Fri,Sat,Sun" };
-        Assert.Equal(new TestingGrounds.Schedule(true, true, false), TestingGrounds.ScheduleAt(tuesdayEvening, new TestingGroundsSettings(), weekendFfa));
-        Assert.Equal(new TestingGrounds.Schedule(true, true, false), TestingGrounds.ScheduleAt(tuesdayEvening, new TestingGroundsSettings(), weekendFfa, twosday: true));
-        Assert.Equal(new TestingGrounds.Schedule(true, false, true), TestingGrounds.ScheduleAt(tuesdayEvening, new TestingGroundsSettings(), new FfaSettings()));
-        Assert.Equal(new TestingGrounds.Schedule(true, true, false), TestingGrounds.ScheduleAt(tuesdayEvening, new TestingGroundsSettings(), new FfaSettings(), twosday: true));
+        var weekendFfa = new FfaSettings { WeekendOnly = true, Days = "Fri,Sat,Sun" };
+        Assert.Equal(new TestingGrounds.Schedule(true, true, false), TestingGrounds.ScheduleAt(tuesdayEvening, new TestingGroundsSettings { OneVsOneEnabled = true, BesideFfa = false, Enabled = true }, weekendFfa));
+        Assert.Equal(new TestingGrounds.Schedule(true, true, false), TestingGrounds.ScheduleAt(tuesdayEvening, new TestingGroundsSettings { OneVsOneEnabled = true, BesideFfa = false, Enabled = true }, weekendFfa, twosday: true));
+        Assert.Equal(new TestingGrounds.Schedule(true, false, true), TestingGrounds.ScheduleAt(tuesdayEvening, new TestingGroundsSettings { OneVsOneEnabled = true, BesideFfa = false, Enabled = true }, new FfaSettings { WeekendOnly = true }));
+        Assert.Equal(new TestingGrounds.Schedule(true, true, false), TestingGrounds.ScheduleAt(tuesdayEvening, new TestingGroundsSettings { OneVsOneEnabled = true, BesideFfa = false, Enabled = true }, new FfaSettings { WeekendOnly = true }, twosday: true));
     }
 
     [Theory]

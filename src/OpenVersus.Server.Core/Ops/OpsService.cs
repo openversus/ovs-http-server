@@ -162,6 +162,19 @@ public interface IOpsService
     /// <summary>Lifts every single ban value (a ban file's entry) that is one of a player's identifiers.</summary>
     Task<ControlResult<BanLiftView>> LiftBanValuesOfAsync(string who, string reason);
 
+    /// <summary>
+    /// Without a query: the bans (person bans and single values), newest first, filtered (state active, lifted or all;
+    /// source; kind, "person" for person bans; since), at most <paramref name="limit"/> (0: all). With one: a ban id's
+    /// ban, else every ban the query matches as a player, as any identifier, or (an IPv4) inside a block.
+    /// </summary>
+    Task<ControlResult<BanListView>> BansAsync(string? query, string? state, string? source, string? kind, DateTime? since, int limit);
+
+    /// <summary>The bans counted by source and kind, active and lifted, and each Redis ban set against what Mongo says it should hold.</summary>
+    Task<ControlResult<BanStatsView>> BanStatsAsync();
+
+    /// <summary>Lifts one person ban by its ban id (source manual); the player's other bans stay.</summary>
+    Task<ControlResult<UnbanView>> LiftBanByIdAsync(string banId, string reason);
+
     /// <summary>The season's rating reset (Leaderboards.RankedFloorReset): every rating to the bottom of its tier; written only with <paramref name="apply"/>.</summary>
     Task<ControlResult<RankedFloorResetView>> RankedFloorResetAsync(bool apply, int minSets);
 
@@ -170,7 +183,7 @@ public interface IOpsService
     Task<ControlResult<Inventory.AssetRetirementView>> RetireAssetAsync(string asset, string? replaceWith, string? equip, bool apply, bool search = false);
 }
 
-internal sealed class OpsService : IOpsService
+internal sealed partial class OpsService : IOpsService
 {
     public static readonly string[] Queues = ["1v1", "2v2"];
     private const int MaxNameLength = 24;
@@ -301,6 +314,14 @@ internal sealed class OpsService : IOpsService
         return players.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
+    // A normal match (2026-11-06: the game's normal 1v1 and 2v2, on the Casual lists; Matchmaking/ModeRules.cs): unranked, so
+    // its notification says isCustomGame as a custom game's does, and the matchmaker marks it ovsQueue normal.
+    private static bool IsNormal(JsonElement config) => Str(config, "ovsQueue") == "normal";
+
+    // How a match is listed (ovsctl, the website's live matches): a rated 1v1 or 2v2 as "Ranked 1v1" / "Ranked 2v2", a normal
+    // one as its mode.
+    private static string? ListedMode(string? mode, bool rated) => rated && mode is "1v1" or "2v2" ? "Ranked " + mode : mode;
+
     // A Testing Grounds match (1v1 or 2v2): unranked, so its notification says isCustomGame as a custom game's does, but
     // its config override names the queue (Matchmaking/TestingGrounds.ConfigOverride). Null for any other match.
     private static Matchmaking.TestingGrounds.Queue? TestingGroundsOf(JsonElement config) =>
@@ -340,7 +361,8 @@ internal sealed class OpsService : IOpsService
 
             using var config = await JsonAsync(redis, matchId);
             if (config is null || !config.RootElement.TryGetProperty("players", out var players) || players.ValueKind != JsonValueKind.Array
-                || config.RootElement.TryGetProperty("isCustomGame", out var custom) && custom.ValueKind == JsonValueKind.True && TestingGroundsOf(config.RootElement) is null)
+                || config.RootElement.TryGetProperty("isCustomGame", out var custom) && custom.ValueKind == JsonValueKind.True && TestingGroundsOf(config.RootElement) is null
+                    && !IsNormal(config.RootElement))
             {
                 continue;
             }
@@ -377,7 +399,7 @@ internal sealed class OpsService : IOpsService
             using var set = await JsonAsync(redis, $"ranked_set:{setId}");
             using var final = set is null && endedAt is not null ? await JsonAsync(redis, Matches.RankedSets.FinalKey(setId)) : null;
             seen.Add(setId);
-            string? mode = TestingGroundsOf(config.RootElement)?.ListedMode ?? Str(config.RootElement, "mode");
+            string? mode = TestingGroundsOf(config.RootElement)?.ListedMode ?? ListedMode(Str(config.RootElement, "mode"), rated: !IsNormal(config.RootElement));
             results.Add(await MatchAsync(redis, setId, matchId, mode, players, (set ?? final)?.RootElement, finished: endedAt is not null && set is null));
         }
 
@@ -396,7 +418,7 @@ internal sealed class OpsService : IOpsService
             }
 
             seen.Add(setId);
-            results.Add(await MatchAsync(redis, setId, setId, Str(set.RootElement, "mode"), players, set.RootElement));
+            results.Add(await MatchAsync(redis, setId, setId, ListedMode(Str(set.RootElement, "mode"), rated: true), players, set.RootElement));
         }
 
         return ControlResult<IReadOnlyList<MatchView>>.Ok(results);

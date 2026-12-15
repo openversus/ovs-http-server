@@ -34,6 +34,8 @@ public sealed class MatchDisconnectsTests : IAsyncLifetime
 
         public Task LeftAsync(string matchId, string playerId) => throw new NotSupportedException();
 
+        public Task CalledOffAsync(string matchId, JsonObject config) => throw new NotSupportedException();
+
         public Task<(int Status, JsonObject Answer)> HandleAsync(string? matchUpdateKey, JsonNode? body, string? from) => throw new NotSupportedException();
     }
 

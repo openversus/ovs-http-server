@@ -4,10 +4,12 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using OpenVersus.Server.Core.Compat;
+using OpenVersus.Server.Core.Leaderboards;
 using OpenVersus.Server.Core.Matches;
 using Microsoft.Extensions.Options;
 using OpenVersus.Server.Core.Access;
 using OpenVersus.Server.Core.Realtime;
+using OpenVersus.Server.Core.Seasons;
 using StackExchange.Redis;
 
 namespace OpenVersus.Server.Core.Tests.Matches;
@@ -462,6 +464,291 @@ public sealed class RollbackCallbacksTests : IAsyncLifetime
         await Callbacks(matchEnd: ender).EndMatchAsync(Body(), "/ovs_end_match");
 
         Assert.Equal([(Match, $"{P1},{P2},{Bot},{Spectator}")], ender.Ended);
+    }
+
+    // A called-off match's end (calledOff in the end post): a real MatchStatusEvents, MatchEnd and RankedSets, the set
+    // store's game ends counted with what they answered.
+    private static readonly string P3 = Id(5), P4 = Id(6), Set = Id(101);
+
+    private sealed class Sets(IRankedSets real) : IRankedSets
+    {
+        public List<GameEnd> Ended { get; } = [];
+
+        public Task CheckinAsync(string playerId, string? containerMatchId) => real.CheckinAsync(playerId, containerMatchId);
+        public Task ConcedeAsync(string playerId) => real.ConcedeAsync(playerId);
+        public Task FaceoffTimeoutAsync(string playerId) => real.FaceoffTimeoutAsync(playerId);
+        public Task RecordWinnerAsync(IReadOnlyList<string> playerIds, string matchId, int winner) => real.RecordWinnerAsync(playerIds, matchId, winner);
+
+        public async Task<GameEndResult> GameEndedAsync(string matchId, IReadOnlyList<string> playerIds, JsonObject? config, bool counts)
+        {
+            var end = await real.GameEndedAsync(matchId, playerIds, config, counts);
+            Ended.Add(end.Kind);
+            return end;
+        }
+    }
+
+    private (RollbackCallbacks Callbacks, Sets Sets) Flow()
+    {
+        var services = new ServiceCollection().AddSingleton<IConnectionMultiplexer>(_redis!).BuildServiceProvider();
+        var ranked = new TestOptions<RankedSettings>(new RankedSettings());
+        var elo = new EloRatings(services, ranked, TimeProvider.System, NullLogger<EloRatings>.Instance);
+        var ratings = new SetRatings(services, elo, ranked, TimeProvider.System, NullLogger<SetRatings>.Instance);
+        var season = new TestOptions<SeasonSettings>(new SeasonSettings { Current = "Season:SeasonSix" });
+        var events = new MatchStatusEvents(services, ratings, elo, new TestOptions<RollbackSettings>(new RollbackSettings()), season, TimeProvider.System,
+            NullLogger<MatchStatusEvents>.Instance);
+        var sets = new Sets(new RankedSets(services, new Launcher(), ratings, elo, new TestOptions<RollbackSettings>(new RollbackSettings()), season,
+            TimeProvider.System, NullLogger<RankedSets>.Instance));
+        var end = new MatchEnd(services, sets, elo, season, TimeProvider.System, NullLogger<MatchEnd>.Instance);
+        var all = new ServiceCollection().AddSingleton<IConnectionMultiplexer>(_redis!).AddSingleton<IMatchStatusEvents>(events)
+            .AddSingleton<IMatchEnd>(end).BuildServiceProvider();
+        return (new(all, new Launcher(), new Signer(),
+            new TestOptions<RollbackSettings>(new RollbackSettings { UdpServerIp = "203.0.113.5", UdpPort = 41234, P2PNodePort = 41999 }), TimeProvider.System,
+            NullLogger<RollbackCallbacks>.Instance), sets);
+    }
+
+    private static JsonObject EndBody(bool? calledOff)
+    {
+        var body = Body();
+        if (calledOff is { } value)
+        {
+            body["calledOff"] = value;
+        }
+
+        return body;
+    }
+
+    private static JsonArray TwoVTwo() =>
+    [
+        new JsonObject { ["playerId"] = P1, ["playerIndex"] = 0, ["teamIndex"] = 0, ["isHost"] = true, ["ip"] = "198.51.100.1", ["isBot"] = false },
+        new JsonObject { ["playerId"] = P2, ["playerIndex"] = 1, ["teamIndex"] = 0, ["isHost"] = false, ["ip"] = "198.51.100.2", ["isBot"] = false },
+        new JsonObject { ["playerId"] = P3, ["playerIndex"] = 2, ["teamIndex"] = 1, ["isHost"] = false, ["ip"] = "198.51.100.3", ["isBot"] = false },
+        new JsonObject { ["playerId"] = P4, ["playerIndex"] = 3, ["teamIndex"] = 1, ["isHost"] = false, ["ip"] = "198.51.100.5", ["isBot"] = false },
+    ];
+
+    private static readonly List<string> s_four = [P1, P2, P3, P4];
+
+    // A started P2P match whose players are in it: their records in_match, the configs their games were sent.
+    private async Task SeedPlayingAsync(string mode, bool custom)
+    {
+        await Db.StringSetAsync(Match, Js.Stringify(new JsonObject
+        {
+            ["players"] = TwoVTwo(),
+            ["matchId"] = Match,
+            ["matchKey"] = Key,
+            ["mode"] = mode,
+            ["rollbackPort"] = 57003,
+            ["p2p"] = true,
+            ["isCustomGame"] = custom,
+        }));
+        await Db.StringSetAsync($"match:{Match}", Js.Stringify(new JsonObject { ["matchId"] = Match, ["rollbackPort"] = 57005 }));
+        await Db.StringSetAsync($"match_started:{Match}", "1");
+        foreach (string id in s_four)
+        {
+            await Db.HashSetAsync($"player:{id}", [new HashEntry("status", "in_match")]);
+            await Db.StringSetAsync(GameplayConfigs.Key(id), Js.Stringify(new JsonObject
+            {
+                ["data"] = new JsonObject { ["GameplayConfig"] = new JsonObject { ["MatchId"] = Match } },
+                ["payload"] = new JsonObject { ["match"] = new JsonObject { ["id"] = Match } },
+            }));
+        }
+    }
+
+    // The set's keys as the matchmaker writes them for game 1 (the set is named for its first game), or as RankedSets
+    // writes them for a later game.
+    private async Task SeedSetAsync(string setId, int gamesPlayed, int team0Wins, int team1Wins)
+    {
+        await Db.StringSetAsync($"ranked_set:{setId}", Js.Stringify(new JsonObject
+        {
+            ["players"] = TwoVTwo(), ["mode"] = "2v2", ["gamesPlayed"] = gamesPlayed, ["scores"] = new JsonArray(team0Wins, team1Wins),
+        }));
+        foreach (string id in s_four)
+        {
+            await Db.StringSetAsync($"player_ranked_set:{id}", setId);
+        }
+
+        if (setId != Match)
+        {
+            await Db.SetAddAsync($"ranked_set_checkins:{setId}", P1);
+            await Db.StringSetAsync($"ranked_set_match:{setId}", Match);
+            await Db.StringSetAsync($"match_to_set:{Match}", setId);
+        }
+    }
+
+    private async Task<List<JsonObject>> NotificationsAsync(string playerId) =>
+        [.. (await Db.ListRangeAsync($"dll_notifications:{playerId}")).Select(v => (JsonObject)JsonNode.Parse(v.ToString())!)];
+
+    // The delayed messages queued for a player that send their game back to the menus (MatchEnd's empty config).
+    private async Task<int> BackToMenusAsync(string playerId) =>
+        (await Db.SortedSetRangeByScoreAsync(DelayedMessages.Key)).Count(m => m.ToString().Contains(playerId, StringComparison.Ordinal)
+            && m.ToString().Contains("OnGameplayConfigNotified", StringComparison.Ordinal));
+
+    // A crashed match's handling, once: the set store saw one crashed game end (no set update, no rating), every player is
+    // idle, told once that the match was cancelled, sent their EndOfMatchPayload once (their kept config dropped) and once
+    // back to the menus; no FullRankUpdate, no rematch vote.
+    private async Task AssertCrashedAsync(Sets sets)
+    {
+        Assert.True(await Db.KeyExistsAsync($"match_server_crash:{Match}"));
+        Assert.True(await Db.KeyExistsAsync($"match_called_off:{Match}"));
+        Assert.True(await Db.KeyExistsAsync($"match_end:{Match}"));
+        Assert.False(await Db.KeyExistsAsync($"match_started:{Match}"));
+        Assert.Equal([GameEnd.Crashed], sets.Ended);
+        Assert.False(await Db.KeyExistsAsync(RematchVotes.CasualKey(Match)));
+        var sent = await SentAsync();
+        Assert.DoesNotContain(sent, s => s.Message.ToJsonString().Contains("FullRankUpdate", StringComparison.Ordinal));
+        foreach (string id in s_four)
+        {
+            Assert.Equal("idle", (string?)await Db.HashGetAsync($"player:{id}", "status"));
+            var cancel = Assert.Single(await NotificationsAsync(id));
+            Assert.Equal("match_cancel", cancel["type"]!.GetValue<string>());
+            Assert.Equal($$"""{"matchId":"{{Match}}","reason":"rollback_crash"}""", cancel["data"]!.ToJsonString());
+            Assert.Single(sent, s => s.Player == id && s.Message["data"]?["template_id"]?.GetValue<string>() == "EndOfMatchPayload");
+            Assert.False(await Db.KeyExistsAsync(GameplayConfigs.Key(id)), id);
+            Assert.Equal(1, await BackToMenusAsync(id));
+            Assert.False(await Db.KeyExistsAsync(RematchVotes.CasualPlayerKey(id)), id);
+            Assert.False(await Db.KeyExistsAsync($"ranked_disconnect:{id}"), id);
+        }
+    }
+
+    private async Task AssertSetDroppedAsync(string setId)
+    {
+        foreach (string key in new[]
+        {
+            $"ranked_set:{setId}", $"ranked_set_checkins:{setId}", $"ranked_set_match:{setId}", $"match_to_set:{Match}",
+            $"player_ranked_set:{P1}", $"player_ranked_set:{P2}", $"player_ranked_set:{P3}", $"player_ranked_set:{P4}",
+        })
+        {
+            Assert.False(await Db.KeyExistsAsync(key), key);
+        }
+    }
+
+    [SkippableFact]
+    // Game 1 of a ranked set called off: the set (named for game 1) is dropped for all four and nobody is rated.
+    public async Task ARankedSetsFirstGameCalledOffByItsNodesDropsTheSetUnrated()
+    {
+        Skip.IfNot(Configured, "set OVS_TEST_REDIS to run");
+        await SeedPlayingAsync("2v2", custom: false);
+        await SeedSetAsync(Match, gamesPlayed: 0, 0, 0);
+        var (callbacks, sets) = Flow();
+
+        await callbacks.EndMatchAsync(EndBody(calledOff: true), "/ovs_end_match");
+
+        await AssertSetDroppedAsync(Match);
+        await AssertCrashedAsync(sets);
+    }
+
+    [SkippableFact]
+    // Game 3 at 1-1 called off: the set is dropped, not rated as played (an ordinary end would rate it at once).
+    public async Task ARankedSetsDecidingGameCalledOffByItsNodesDropsTheSetUnrated()
+    {
+        Skip.IfNot(Configured, "set OVS_TEST_REDIS to run");
+        await SeedPlayingAsync("2v2", custom: false);
+        await SeedSetAsync(Set, gamesPlayed: 2, 1, 1);
+        var (callbacks, sets) = Flow();
+
+        await callbacks.EndMatchAsync(EndBody(calledOff: true), "/ovs_end_match");
+
+        await AssertSetDroppedAsync(Set);
+        await AssertCrashedAsync(sets);
+    }
+
+    [SkippableFact]
+    // A Casual match called off: cancelled as a crash, back to the menus, no rematch vote.
+    public async Task ACasualMatchCalledOffByItsNodesOpensNoRematchVote()
+    {
+        Skip.IfNot(Configured, "set OVS_TEST_REDIS to run");
+        await SeedPlayingAsync("2v2", custom: true);
+        var (callbacks, sets) = Flow();
+
+        await callbacks.EndMatchAsync(EndBody(calledOff: true), "/ovs_end_match");
+
+        await AssertCrashedAsync(sets);
+    }
+
+    [SkippableFact]
+    // A custom lobby's match called off: the lobby is taken out of its match (the end opens a lobby's vote only for a
+    // match the lobby is in).
+    public async Task ACustomLobbysMatchCalledOffByItsNodesIsTakenOutOfItsLobby()
+    {
+        Skip.IfNot(Configured, "set OVS_TEST_REDIS to run");
+        await SeedPlayingAsync("2v2", custom: true);
+        await Db.StringSetAsync($"ssc_custom_lobby_match:{Match}", Id(200));
+        var (callbacks, sets) = Flow();
+
+        await callbacks.EndMatchAsync(EndBody(calledOff: true), "/ovs_end_match");
+
+        Assert.False(await Db.KeyExistsAsync($"ssc_custom_lobby_match:{Match}"));
+        await AssertCrashedAsync(sets);
+    }
+
+    [SkippableFact]
+    // Once per match: a second call-off, or an ordinary end after it, changes nothing.
+    public async Task ACallOffIsHandledOnceAndAnOrdinaryEndAfterItChangesNothing()
+    {
+        Skip.IfNot(Configured, "set OVS_TEST_REDIS to run");
+        await SeedPlayingAsync("2v2", custom: false);
+        await SeedSetAsync(Set, gamesPlayed: 1, 1, 0);
+        var (callbacks, sets) = Flow();
+
+        await callbacks.EndMatchAsync(EndBody(calledOff: true), "/ovs_end_match");
+        await callbacks.EndMatchAsync(EndBody(calledOff: true), "/ovs_end_match");
+        await callbacks.EndMatchAsync(EndBody(calledOff: null), "/ovs_end_match");
+
+        await AssertSetDroppedAsync(Set);
+        await AssertCrashedAsync(sets);
+    }
+
+    [SkippableFact]
+    // Two call-offs close together (a split 2v2, each half's coordinator posting): the second finds the first's cleanup
+    // claimed before its crash flag is written, and its end is still a crash: the game is not counted, nobody is rated.
+    public async Task ACallOffWhileAnotherPostsCleanupIsClaimedStillEndsAsACrash()
+    {
+        Skip.IfNot(Configured, "set OVS_TEST_REDIS to run");
+        await SeedPlayingAsync("2v2", custom: false);
+        await SeedSetAsync(Set, gamesPlayed: 2, 1, 1);
+        await Db.StringSetAsync($"rollback_crash_cleanup:{Match}", "1");
+        var (callbacks, sets) = Flow();
+
+        await callbacks.EndMatchAsync(EndBody(calledOff: true), "/ovs_end_match");
+
+        Assert.Equal([GameEnd.Crashed], sets.Ended);
+        Assert.True(await Db.KeyExistsAsync($"match_server_crash:{Match}"));
+        Assert.DoesNotContain(await SentAsync(), s => s.Message.ToJsonString().Contains("FullRankUpdate", StringComparison.Ordinal));
+    }
+
+    [SkippableFact]
+    // A call-off after the match's ordinary end changes nothing: the set goes on as that end left it.
+    public async Task ACallOffAfterTheOrdinaryEndChangesNothing()
+    {
+        Skip.IfNot(Configured, "set OVS_TEST_REDIS to run");
+        await SeedPlayingAsync("2v2", custom: false);
+        await SeedSetAsync(Set, gamesPlayed: 1, 1, 0);
+        var (callbacks, sets) = Flow();
+
+        await callbacks.EndMatchAsync(EndBody(calledOff: null), "/ovs_end_match");
+        string? set = await Db.StringGetAsync($"ranked_set:{Set}");
+        await callbacks.EndMatchAsync(EndBody(calledOff: true), "/ovs_end_match");
+
+        Assert.Single(sets.Ended);
+        Assert.NotEqual(GameEnd.Crashed, sets.Ended[0]);
+        Assert.False(await Db.KeyExistsAsync($"match_server_crash:{Match}"));
+        Assert.False(await Db.KeyExistsAsync($"match_called_off:{Match}"));
+        Assert.NotNull(set);
+        Assert.Equal(set, await Db.StringGetAsync($"ranked_set:{Set}"));
+        Assert.Empty(await NotificationsAsync(P1));
+    }
+
+    [SkippableFact]
+    // calledOff false is an ordinary end, as without the field (TheMatchIsEndedHereForEveryPlayer).
+    public async Task AnEndPostWithCalledOffFalseIsAnOrdinaryEnd()
+    {
+        Skip.IfNot(Configured, "set OVS_TEST_REDIS to run");
+        await SeedAsync();
+        var ender = new Ender();
+
+        await Callbacks(matchEnd: ender).EndMatchAsync(EndBody(calledOff: false), "/ovs_end_match");
+
+        Assert.Equal([(Match, $"{P1},{P2},{Bot},{Spectator}")], ender.Ended);
+        Assert.False(await Db.KeyExistsAsync($"match_server_crash:{Match}"));
     }
 
     [SkippableFact]

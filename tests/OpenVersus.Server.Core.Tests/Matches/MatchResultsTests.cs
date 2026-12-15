@@ -172,6 +172,7 @@ public sealed class MatchResultsTests : IAsyncLifetime
         public Task<(int Status, JsonObject Answer)> HandleAsync(string? matchUpdateKey, JsonNode? body, string? from) => throw new NotSupportedException();
         public Task GameClosedAsync(string playerId, bool nodeGone = false) => throw new NotSupportedException();
         public Task LeftAsync(string matchId, string playerId) { Left.Add((matchId, playerId)); return Task.CompletedTask; }
+        public Task CalledOffAsync(string matchId, JsonObject config) => throw new NotSupportedException();
     }
 
     private sealed class Payer(bool fail = false) : IRankedSetXpPayer

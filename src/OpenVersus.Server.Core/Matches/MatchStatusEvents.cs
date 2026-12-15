@@ -43,6 +43,12 @@ namespace OpenVersus.Server.Core.Matches;
 //       MatchEnd's once-key), so a late /ovs_end_match opens no rematch vote, and a custom lobby's ready flags come down
 //       as at a match's end. Once per set and match (elo_processed_set:{set} "rollback_pregame_dodge" NX EX 5 min,
 //       elo_processed:{match} NX EX 5 min: the TS websocket's disconnect path checks the same keys).
+// A P2P match its rollback nodes called off (an /ovs_end_match with calledOff, RollbackCallbacks: CalledOffAsync) takes the
+// crash above (the set dropped for every player, no rating, all set idle and told the match was cancelled, a custom
+// lobby's ready flags down), then its end (MatchEnd, which finds the crash: the games sent back to the menus, no set
+// update, no rematch vote). match_called_off:{match} is set (a game's close after the crash flag ran out is no dodge) and
+// the lobby's ssc_custom_lobby_match:{match} deleted (so the end opens no lobby vote, unlike a rollback crash). Once per
+// match (rollback_crash_cleanup, MatchEnd's match_end); a call-off after the match's end changes nothing.
 // Answered {status: "ok"}; 403 {error: "Invalid signature"} without the key; 500 {error: "Failed to process match status
 // update"} when handling failed (a PlayerDisconnect's failure is logged, not answered).
 //
@@ -63,7 +69,7 @@ namespace OpenVersus.Server.Core.Matches;
 // Redis, written  match_started:{match}, match_ended:{match}, match_server_crash:{match} "1" EX 10 min;
 //                 rollback_crash_cleanup:{match} NX EX 5 min; ranked_disconnect:{player} (the set's id) EX 10 min;
 //                 ranked_set_crashed:{set} "gateway_node_gone" EX 10 min (a reaped close between a set's games); the dedup keys
-//                 above; match_called_off:{match} (the dodge's reason) EX 20 min, the match's TTL; at a custom game's
+//                 above; match_called_off:{match} (the dodge's reason, or "rollback_nodes_called_off") EX 20 min, the match's TTL; at a custom game's
 //                 call-off match_end:{match} "called_off" NX EX 20 min, and custom_lobby_ssc:{lobby} ReadyPlayers emptied
 //                 (CustomLobbyService.MatchEndedAsync, the crash's too) with ssc_custom_lobby_match:{match} deleted;
 //                 player:{player} status "idle"; dll_notifications:{player} (match_cancel, PlayerMessages);
@@ -116,6 +122,13 @@ public interface IMatchStatusEvents
     /// close or a rollback PlayerDisconnect for the same leave changes nothing more (every effect is keyed per match).
     /// </summary>
     Task LeftAsync(string matchId, string playerId);
+
+    /// <summary>
+    /// The match's rollback nodes called it off (an /ovs_end_match that says so, RollbackCallbacks): the match crashed,
+    /// handled as a rollback server failing its players (see the header), with its end claimed. <paramref name="config"/>
+    /// is the match config ({match}).
+    /// </summary>
+    Task CalledOffAsync(string matchId, JsonObject config);
 }
 
 internal sealed class MatchStatusEvents(IServiceProvider services, ISetRatings ratings, EloRatings eloRatings, IOptionsMonitor<RollbackSettings> settings,
@@ -350,6 +363,33 @@ internal sealed class MatchStatusEvents(IServiceProvider services, ISetRatings r
         {
             log.LogError("Error processing {What} of {Player} in {Match}: {Error}", what, playerId, matchId, e.Message);
         }
+    }
+
+    public async Task CalledOffAsync(string matchId, JsonObject config)
+    {
+        if (services.GetService<IConnectionMultiplexer>()?.GetDatabase() is not { } redis)
+        {
+            log.LogError("Call-off of {Match} not handled: this service has no Redis (REDIS)", matchId);
+            return;
+        }
+
+        // A call-off after the match's end (MatchEnd's once-key) changes nothing.
+        if (await redis.KeyExistsAsync($"match_end:{matchId}"))
+        {
+            log.LogInformation("Call-off of {Match} by its rollback nodes: the match already ended, nothing to do", matchId);
+            return;
+        }
+
+        // A game's close after the crash flag ran out (its config, match_config:{player}, outlives it) is no dodge.
+        await redis.StringSetAsync(CalledOffKey(matchId), "rollback_nodes_called_off", s_matchTtl);
+        // Set here, not only by the cleanup's winner: a second post (a split 2v2's other half) skips the cleanup, and its end must still find the crash.
+        await redis.StringSetAsync($"match_server_crash:{matchId}", "1", s_flagTtl);
+
+        var configPlayers = (config["players"] as JsonArray)?.OfType<JsonObject>().ToList();
+        string first = configPlayers?.Where(p => !RollbackCallbacks.Truthy(p["isSpectator"])).Select(p => Str(p["playerId"])).FirstOrDefault(id => id.Length > 0) ?? "";
+        await RollbackCrashAsync(redis, matchId, first, configPlayers, [], "Match called off by its rollback nodes");
+        // The lobby is out of its match (its ready flags came down with the crash): the match's end then opens no vote.
+        await redis.KeyDeleteAsync($"ssc_custom_lobby_match:{matchId}");
     }
 
     // The server failed the player: the rollback server lost them while their websocket is still up (a crash, a level that

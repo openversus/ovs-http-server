@@ -37,7 +37,10 @@ namespace OpenVersus.Server.Core.Matches;
 //                   is_host}; unsigned; the players told to connect at once.
 //   /ovs_end_match, /mvsi_end_match   every player has left the rollback server (or a P2P host's node): the match's end
 //                   (MatchEnd; the TS server published match:end for its websocket). Results come from the game's
-//                   submit_end_of_match_stats, never from here.
+//                   submit_end_of_match_stats, never from here. With calledOff true (a P2P match its nodes called off,
+//                   for too few players left in contact), the match crashed first (MatchStatusEvents.CalledOffAsync: the
+//                   set dropped, no rating, the players idle and told it was cancelled), then ends as a crashed match
+//                   (back to the menus, no rematch vote), once per match.
 //   /ovs_match_started  a P2P host node's first frame (a rollback server reports it as a match status event instead):
 //                   match_started:{match}, which keeps a mid-game disconnect from cancelling the match.
 //   /ovs_p2p_ready  a P2P host node serves the match (every peer path open): the players are told to connect.
@@ -270,6 +273,20 @@ internal sealed class RollbackCallbacks(IServiceProvider services, IMatchLaunche
         {
             log.LogError("Match {Match} ended on its rollback server ({Route}), but this service does not end matches (no IMatchEnd)", match.Id, route);
             return;
+        }
+
+        // Its rollback nodes called it off: the match crashed (MatchStatusEvents), and its end below finds the crash (no set
+        // update, no rating, no rematch vote), as a rollback server's end after a crash.
+        if (body?["calledOff"] is JsonValue calledOff && calledOff.GetValueKind() == System.Text.Json.JsonValueKind.True)
+        {
+            if (services.GetService<IMatchStatusEvents>() is not { } events)
+            {
+                log.LogError("Match {Match} called off by its rollback nodes ({Route}), but this service does not handle crashes (no IMatchStatusEvents)", match.Id, route);
+                return;
+            }
+
+            log.LogWarning("Match {Match} called off by its rollback nodes ({Route}): handled as a crash, no rating", match.Id, route);
+            await events.CalledOffAsync(match.Id, match.Config);
         }
 
         log.LogInformation("Match {Match} ended on its rollback server ({Route}): ending it here", match.Id, route);
